@@ -156,12 +156,27 @@ const LABEL_JSON_SCHEMA = {
   required: ['product_name', 'serving_size_g', 'serving_label', 'calories', 'protein_g', 'carbs_g', 'fat_g', 'fiber_g', 'confidence'],
 };
 
+export function sanitizeApiKey(raw: string): string {
+  return raw.replace(/[\s"'`]+/g, '');
+}
+
+function extractDetailedErrorText(err: unknown): string {
+  const e = err as { message?: string; body?: unknown; statusCode?: number; status?: number };
+  const bodyStr =
+    typeof e?.body === 'string'
+      ? e.body
+      : e?.body
+        ? JSON.stringify(e.body)
+        : '';
+  return `${e?.message || String(err)} ${bodyStr}`.trim();
+}
+
 function enforceGuardrails(
   settings: AiSettings,
   usageTodayCount: number,
   monthSpentUsd: number
 ): void {
-  if (!settings.apiKey.trim()) {
+  if (!sanitizeApiKey(settings.apiKey)) {
     throw new Error('Configura tu API Key gratuita de Gemini en Ajustes para usar el análisis con IA.');
   }
   if (settings.dailyCallLimit > 0 && usageTodayCount >= settings.dailyCallLimit) {
@@ -197,7 +212,8 @@ async function runInteractionWithFallback(
   settings: AiSettings,
   buildPayload: (model: GeminiModelId) => Record<string, unknown>
 ): Promise<{ outputText: string; modelUsed: GeminiModelId; inputTokens: number; outputTokens: number; thoughtTokens: number }> {
-  const client = new GoogleGenAI({ apiKey: settings.apiKey.trim() });
+  const cleanKey = sanitizeApiKey(settings.apiKey);
+  const client = new GoogleGenAI({ apiKey: cleanKey });
   const modelsToTry: GeminiModelId[] =
     settings.autoFallback && settings.fallbackModel !== settings.primaryModel
       ? [settings.primaryModel, settings.fallbackModel]
@@ -218,20 +234,31 @@ async function runInteractionWithFallback(
       return { outputText, modelUsed: model, inputTokens, outputTokens, thoughtTokens };
     } catch (err) {
       lastError = err;
-      const msg = err instanceof Error ? err.message : String(err);
-      // Do not fallback on invalid API key errors
-      if (/API_KEY_INVALID|API key not valid|401|403/i.test(msg)) {
-        throw new Error('Tu API Key de Gemini no es válida o fue revocada. Verifícala en Ajustes.');
+      const fullErr = extractDetailedErrorText(err);
+      if (/API_KEY_INVALID|API key not valid|401|403|PERMISSION_DENIED/i.test(fullErr)) {
+        throw new Error(
+          'Tu API Key de Gemini no es válida o quedó incompleta al pegarla. Verifica en Ajustes que la copiaste entera (sin espacios ni letras faltantes).'
+        );
       }
-      // Continue to fallback model if available
+      if (/402|prepayment credits are depleted/i.test(fullErr)) {
+        throw new Error(
+          'Ese proyecto de Google AI Studio tiene créditos Prepay en $0 (HTTP 402). Usa una API Key de un proyecto Free Tier o recarga créditos en ai.studio/projects.'
+        );
+      }
+      // Continue to fallback model if available (e.g. 503 high demand / 429 quota)
     }
   }
 
-  const finalMsg = lastError instanceof Error ? lastError.message : 'Error al conectar con Gemini API.';
-  if (/429|RESOURCE_EXHAUSTED|quota/i.test(finalMsg)) {
+  const finalFull = extractDetailedErrorText(lastError);
+  if (/429|RESOURCE_EXHAUSTED|quota/i.test(finalFull)) {
     throw new Error('Se alcanzó temporalmente el límite de cuota gratuita de Gemini. Espera un minuto o cambia de modelo en Ajustes.');
   }
-  throw new Error(finalMsg);
+  if (/503|high demand|UNAVAILABLE/i.test(finalFull)) {
+    throw new Error('El modelo de Gemini está con alta demanda temporal (503). Intenta de nuevo en unos segundos o cambia temporalmente a Gemini 3.5 Flash-Lite en Ajustes.');
+  }
+  throw new Error(
+    lastError instanceof Error ? lastError.message : 'Error al conectar con Gemini API.'
+  );
 }
 
 function safeParseJson<T>(raw: string): T {
@@ -426,32 +453,31 @@ export async function analyzeNutritionLabelWithGemini(params: {
 export async function testGeminiConnection(settings: AiSettings): Promise<{
   ok: boolean;
   modelUsed: GeminiModelId;
+  usedFallback: boolean;
   latencyMs: number;
   inputTokens: number;
   outputTokens: number;
   thoughtTokens: number;
   estimatedPaidUsd: number;
 }> {
-  if (!settings.apiKey.trim()) {
+  if (!sanitizeApiKey(settings.apiKey)) {
     throw new Error('Primero pega tu API Key de Google AI Studio.');
   }
   const t0 = performance.now();
-  const res = await runInteractionWithFallback(
-    { ...settings, autoFallback: false },
-    (model) => ({
-      model,
-      input: 'Responde solo con: OK',
-      store: false,
-      generation_config: {
-        thinking_level: getThinkingLevelForModel(model, 'low'),
-        max_output_tokens: 16,
-      },
-    })
-  );
+  const res = await runInteractionWithFallback(settings, (model) => ({
+    model,
+    input: 'Responde solo con: OK',
+    store: false,
+    generation_config: {
+      thinking_level: getThinkingLevelForModel(model, 'low'),
+      max_output_tokens: 16,
+    },
+  }));
   const latencyMs = Math.round(performance.now() - t0);
   return {
     ok: true,
     modelUsed: res.modelUsed,
+    usedFallback: res.modelUsed !== settings.primaryModel,
     latencyMs,
     inputTokens: res.inputTokens,
     outputTokens: res.outputTokens,

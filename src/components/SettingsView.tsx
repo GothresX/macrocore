@@ -25,7 +25,7 @@ import {
   ProgressPhoto,
   ThemeSettings,
 } from '../types';
-import { GEMINI_MODELS, testGeminiConnection } from '../lib/gemini';
+import { GEMINI_MODELS, sanitizeApiKey, testGeminiConnection } from '../lib/gemini';
 import { THEME_PRESETS } from '../lib/themes';
 import { exportBackupJson, exportHistoryCsv } from '../lib/storage';
 import { toDateKey } from '../lib/metabolism';
@@ -106,7 +106,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       });
       setTestResult({
         ok: true,
-        msg: `Conectado a ${res.modelUsed} en ${res.latencyMs} ms.`,
+        msg: res.usedFallback
+          ? `Clave válida ✅ (${state.aiSettings.primaryModel} con alta demanda; respaldo ${res.modelUsed} respondió en ${res.latencyMs} ms).`
+          : `Conectado a ${res.modelUsed} en ${res.latencyMs} ms.`,
       });
     } catch (err) {
       setTestResult({
@@ -286,9 +288,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 type={showKey ? 'text' : 'password'}
                 value={state.aiSettings.apiKey}
                 onChange={(e) =>
-                  onUpdateAiSettings({ ...state.aiSettings, apiKey: e.target.value })
+                  onUpdateAiSettings({ ...state.aiSettings, apiKey: sanitizeApiKey(e.target.value) })
                 }
-                placeholder="AIzaSy..."
+                placeholder="AQ... o AIzaSy..."
                 className="w-full bg-black border border-zinc-800 rounded-xl pl-3 pr-9 py-2 text-xs font-mono focus:outline-none focus:border-[var(--accent)]"
               />
               <button
