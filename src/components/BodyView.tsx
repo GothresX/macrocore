@@ -27,6 +27,7 @@ interface BodyViewProps {
   weights: WeightEntry[];
   tapeMeasurements: TapeMeasurement[];
   photos: ProgressPhoto[];
+  activeSection: 'overview' | 'photos';
   onLogWeight: (entry: WeightEntry) => void;
   onAddTapeMeasurement: (m: Omit<TapeMeasurement, 'id'>) => void;
   onDeleteTapeMeasurement: (id: string) => void;
@@ -58,6 +59,7 @@ export const BodyView: React.FC<BodyViewProps> = ({
   weights,
   tapeMeasurements,
   photos,
+  activeSection,
   onLogWeight,
   onAddTapeMeasurement,
   onDeleteTapeMeasurement,
@@ -65,7 +67,7 @@ export const BodyView: React.FC<BodyViewProps> = ({
   onDeletePhoto,
 }) => {
   const today = toDateKey();
-  const [subTab, setSubTab] = useState<'overview' | 'photos'>('overview');
+  const subTab = activeSection;
 
   // Tape form state
   const sortedTapes = useMemo(
@@ -194,41 +196,7 @@ export const BodyView: React.FC<BodyViewProps> = ({
     : 50;
 
   return (
-    <div className="space-y-4 pb-safe pt-2">
-      <div className="flex items-center justify-between gap-2">
-        <div>
-          <h1 className="text-lg font-semibold tracking-tight text-zinc-100">Estado Corporal</h1>
-          <p className="text-xs text-zinc-500">
-            Composición corporal, % grasa, medidas y fotos privadas
-          </p>
-        </div>
-
-        <div className="flex bg-[#09090B] border border-zinc-900 rounded-xl p-0.5 text-xs">
-          <button
-            onClick={() => setSubTab('overview')}
-            className="px-3 py-1.5 rounded-lg font-medium transition-colors"
-            style={
-              subTab === 'overview'
-                ? { backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }
-                : { color: '#71717A' }
-            }
-          >
-            Medidas
-          </button>
-          <button
-            onClick={() => setSubTab('photos')}
-            className="px-3 py-1.5 rounded-lg font-medium transition-colors flex items-center gap-1"
-            style={
-              subTab === 'photos'
-                ? { backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }
-                : { color: '#71717A' }
-            }
-          >
-            Fotos
-            <span className="text-[10px] font-mono opacity-75">({photos.length})</span>
-          </button>
-        </div>
-      </div>
+    <div className="space-y-4">
 
       {/* ==================== SUBTAB 1: BODY FAT + TAPE MEASUREMENTS ==================== */}
       {subTab === 'overview' && (

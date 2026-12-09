@@ -17,16 +17,20 @@ import {
 import { DEFAULT_THEME } from './themes';
 
 const STORAGE_KEY = 'macrocore_state_v2';
+const IDB_NAME = 'macrocore_state_db';
+const IDB_STORE = 'state';
+
+export const APP_VERSION = 'v1.2.0';
 
 export const DEFAULT_AI_SETTINGS: AiSettings = {
   apiKey: '',
-  primaryModel: 'gemini-4-hydrogen',
-  fallbackModel: 'gemini-3.5-flash-lite',
+  primaryModel: 'gemini-3.5-flash-lite',
+  fallbackModel: 'gemini-4-hydrogen',
   autoFallback: true,
   thinkingLevel: 'low',
   imageMaxDim: 1024,
   billingMode: 'free',
-  dailyCallLimit: 20,
+  dailyCallLimit: 25,
   monthlyBudgetUsd: 5.0,
 };
 
@@ -188,7 +192,7 @@ export const SERGIO_STARTER_FOODS: FoodItem[] = [
 ];
 
 /**
- * Sergio Gómez's real personalized baseline migrated from GothresX/hybrid-coach + updated Dec 2026 biometrics.
+ * Sergio Gómez's calibrated baseline (~2,936 kcal TDEE -> ~2,490 kcal fixed daily target).
  */
 export function createSergioInitialState(): AppState {
   const profile: UserProfile = {
@@ -198,12 +202,12 @@ export function createSergioInitialState(): AppState {
     heightCm: 180,
     startWeightKg: 97.0,
     currentWeightKg: 96.8,
-    targetWeightKg: 87.0, // ~15% body fat preserving ~73.7 kg lean mass (editable anytime)
-    bodyFatPct: 23.9, // U.S. Navy estimate from waist 101 cm, neck 43 cm, height 180 cm
-    activityLevel: 'moderate', // ~10,000 steps/day including walking cardio sessions (no double-counting)
+    targetWeightKg: 87.0,
+    bodyFatPct: 23.9,
+    activityLevel: 'moderate', // ~10,000 steps/day (12k on walk days)
     trainingDaysPerWeek: 4, // 3 Heavy Duty gym sessions + 1 home hybrid circuit
     goalType: 'lose',
-    weeklyRatePct: 0.45, // ~0.44 kg/week (right inside 0.3–0.5 kg/week target)
+    weeklyRatePct: 0.42, // ~0.41 kg/week (center of 0.3–0.5 kg/week target)
     proteinLevel: 'high',
     dietStyle: 'balanced',
     waterGoalMl: 3400,
@@ -234,7 +238,7 @@ export function createSergioInitialState(): AppState {
   ];
 
   return {
-    version: 2,
+    version: 3,
     onboardingComplete: true,
     profile,
     targets,
@@ -250,21 +254,72 @@ export function createSergioInitialState(): AppState {
   };
 }
 
-export function createBlankState(): AppState {
+function openStateDb(): Promise<IDBDatabase | null> {
+  return new Promise((resolve) => {
+    try {
+      if (typeof indexedDB === 'undefined') {
+        resolve(null);
+        return;
+      }
+      const req = indexedDB.open(IDB_NAME, 1);
+      req.onupgradeneeded = () => {
+        if (!req.result.objectStoreNames.contains(IDB_STORE)) {
+          req.result.createObjectStore(IDB_STORE);
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+function normalizeAndMigrateState(parsed: Partial<AppState> & { version?: number }): AppState {
+  const seed = createSergioInitialState();
+  const prevVersion = Number(parsed.version ?? 1);
+
+  const aiSettings: AiSettings = {
+    ...DEFAULT_AI_SETTINGS,
+    ...(parsed.aiSettings || {}),
+  };
+
+  let profile = parsed.profile ? { ...seed.profile!, ...parsed.profile } : seed.profile;
+  let targets = parsed.targets ? { ...parsed.targets } : seed.targets;
+
+  // Migrate v2 -> v3: calibrate initial TDEE (2690 -> 2490) if untouched initial plan, and default to fast 3.5 Flash-Lite
+  if (prevVersion < 3) {
+    if (aiSettings.primaryModel === 'gemini-4-hydrogen') {
+      aiSettings.primaryModel = 'gemini-3.5-flash-lite';
+      aiSettings.fallbackModel = 'gemini-4-hydrogen';
+    }
+    if (profile && targets && targets.source === 'initial' && targets.calories === 2690) {
+      profile = { ...profile, weeklyRatePct: 0.42 };
+      const newTdee = calculateInitialTdee(profile);
+      targets = buildMacroTargets(profile, newTdee, 'initial', profile.currentWeightKg);
+    }
+  }
+
   return {
-    version: 2,
-    onboardingComplete: false,
-    profile: null,
-    targets: null,
-    entries: [],
-    weights: [],
-    tapeMeasurements: [],
-    waterByDate: {},
-    foodLibrary: SERGIO_STARTER_FOODS,
-    checkIns: [],
-    aiSettings: { ...DEFAULT_AI_SETTINGS },
-    aiUsage: [],
-    theme: { ...DEFAULT_THEME },
+    ...seed,
+    ...parsed,
+    version: 3,
+    profile,
+    targets,
+    aiSettings,
+    theme: { ...DEFAULT_THEME, ...(parsed.theme || {}) },
+    foodLibrary:
+      Array.isArray(parsed.foodLibrary) && parsed.foodLibrary.length > 0
+        ? parsed.foodLibrary
+        : SERGIO_STARTER_FOODS,
+    entries: Array.isArray(parsed.entries) ? parsed.entries : [],
+    weights: Array.isArray(parsed.weights) ? parsed.weights : seed.weights,
+    tapeMeasurements: Array.isArray(parsed.tapeMeasurements)
+      ? parsed.tapeMeasurements
+      : seed.tapeMeasurements,
+    waterByDate: parsed.waterByDate || {},
+    checkIns: Array.isArray(parsed.checkIns) ? parsed.checkIns : [],
+    aiUsage: Array.isArray(parsed.aiUsage) ? parsed.aiUsage : [],
   };
 }
 
@@ -272,30 +327,32 @@ export function loadAppState(): AppState {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return createSergioInitialState();
-    const parsed = JSON.parse(raw) as Partial<AppState>;
-    const seed = createSergioInitialState();
-    return {
-      ...seed,
-      ...parsed,
-      version: 2,
-      aiSettings: { ...DEFAULT_AI_SETTINGS, ...(parsed.aiSettings || {}) },
-      theme: { ...DEFAULT_THEME, ...(parsed.theme || {}) },
-      foodLibrary:
-        Array.isArray(parsed.foodLibrary) && parsed.foodLibrary.length > 0
-          ? parsed.foodLibrary
-          : SERGIO_STARTER_FOODS,
-      entries: Array.isArray(parsed.entries) ? parsed.entries : [],
-      weights: Array.isArray(parsed.weights) ? parsed.weights : seed.weights,
-      tapeMeasurements: Array.isArray(parsed.tapeMeasurements)
-        ? parsed.tapeMeasurements
-        : seed.tapeMeasurements,
-      waterByDate: parsed.waterByDate || {},
-      checkIns: Array.isArray(parsed.checkIns) ? parsed.checkIns : [],
-      aiUsage: Array.isArray(parsed.aiUsage) ? parsed.aiUsage : [],
-    };
+    const parsed = JSON.parse(raw) as Partial<AppState> & { version?: number };
+    return normalizeAndMigrateState(parsed);
   } catch {
     return createSergioInitialState();
   }
+}
+
+/**
+ * Fallback recovery from IndexedDB mirror if browser evicted localStorage.
+ */
+export async function loadStateFromIdbMirror(): Promise<AppState | null> {
+  const db = await openStateDb();
+  if (!db) return null;
+  try {
+    const stored = await new Promise<Partial<AppState> | undefined>((resolve) => {
+      const req = db.transaction(IDB_STORE, 'readonly').objectStore(IDB_STORE).get('root');
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(undefined);
+    });
+    if (stored && typeof stored === 'object') {
+      return normalizeAndMigrateState(stored);
+    }
+  } catch {
+    // ignore
+  }
+  return null;
 }
 
 export function saveAppState(state: AppState): void {
@@ -304,6 +361,15 @@ export function saveAppState(state: AppState): void {
   } catch {
     // Ignore storage quota errors gracefully
   }
+  void openStateDb().then((db) => {
+    if (!db) return;
+    try {
+      const tx = db.transaction(IDB_STORE, 'readwrite');
+      tx.objectStore(IDB_STORE).put(state, 'root');
+    } catch {
+      // ignore
+    }
+  });
 }
 
 export function exportBackupJson(
@@ -322,7 +388,7 @@ export function exportBackupJson(
     {
       app: 'MacroCore',
       exportedAt: new Date().toISOString(),
-      schemaVersion: 2,
+      schemaVersion: 3,
       data: payload,
       photos,
     },
@@ -343,15 +409,7 @@ export function parseBackupJson(
     if (!Array.isArray(data.entries) || !Array.isArray(data.weights)) {
       return { ok: false, error: 'Faltan registros de comidas o pesajes en el respaldo.' };
     }
-    const base = createSergioInitialState();
-    const merged: AppState = {
-      ...base,
-      ...data,
-      version: 2,
-      aiSettings: { ...DEFAULT_AI_SETTINGS, ...(data.aiSettings || {}) },
-      theme: { ...DEFAULT_THEME, ...(data.theme || {}) },
-      tapeMeasurements: Array.isArray(data.tapeMeasurements) ? data.tapeMeasurements : [],
-    };
+    const merged = normalizeAndMigrateState(data);
     const photos = Array.isArray(parsed?.photos) ? (parsed.photos as ProgressPhoto[]) : undefined;
     return { ok: true, state: merged, photos };
   } catch {

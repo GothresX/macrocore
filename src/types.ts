@@ -4,7 +4,11 @@ export type GoalType = 'lose' | 'maintain' | 'gain';
 export type ProteinLevel = 'moderate' | 'high' | 'extra_high';
 export type DietStyle = 'balanced' | 'low_carb' | 'high_carb';
 export type MealType = 'breakfast' | 'lunch' | 'dinner' | 'snack';
-export type GeminiModelId = 'gemini-4-hydrogen' | 'gemini-3.5-flash-lite' | 'gemini-3.8-flash';
+export type GeminiModelId =
+  | 'gemini-3.5-flash-lite'
+  | 'gemini-4-hydrogen'
+  | 'gemini-3.8-flash'
+  | 'gemini-3.1-flash-lite';
 export type FoodSource = 'barcode' | 'label_ai' | 'photo_ai' | 'manual' | 'favorite';
 export type PhotoAngle = 'front' | 'side' | 'back';
 
@@ -157,7 +161,7 @@ export interface ThemeSettings {
 }
 
 export interface AppState {
-  version: 2;
+  version: 3;
   onboardingComplete: boolean;
   profile: UserProfile | null;
   targets: MacroTargets | null;

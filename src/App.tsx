@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Activity, Camera, Flame, Ruler, Settings, Utensils } from 'lucide-react';
+import { Activity, Camera, Dumbbell, Flame, Settings, Utensils } from 'lucide-react';
 import {
   AiSettings,
   AiUsageLogEntry,
@@ -19,6 +19,7 @@ import {
   buildDemoState,
   createSergioInitialState,
   loadAppState,
+  loadStateFromIdbMirror,
   parseBackupJson,
   saveAppState,
 } from './lib/storage';
@@ -30,15 +31,21 @@ import {
   saveProgressPhoto,
 } from './lib/photoDb';
 import { applyOledTheme } from './lib/themes';
-import { calculateBodyComposition, isCheckInDue, toDateKey } from './lib/metabolism';
+import {
+  analyzeAdaptiveTdee,
+  calculateBodyComposition,
+  isCheckInDue,
+  toDateKey,
+} from './lib/metabolism';
+import { HYBRID_COACH_URL, readHybridTodayContext } from './lib/hybridSync';
+import { GEMINI_MODELS } from './lib/gemini';
 import { OnboardingFlow } from './components/OnboardingFlow';
 import { LoggerInitialTab, TodayView } from './components/TodayView';
 import { FoodLoggerModal } from './components/FoodLoggerModal';
-import { ProgressView } from './components/ProgressView';
-import { BodyView } from './components/BodyView';
+import { ProgressHubView } from './components/ProgressHubView';
 import { SettingsView } from './components/SettingsView';
 
-type MainTab = 'today' | 'progress' | 'body' | 'settings';
+type MainTab = 'today' | 'progress' | 'settings';
 
 export function App() {
   const [state, setState] = useState<AppState>(() => loadAppState());
@@ -58,12 +65,19 @@ export function App() {
     setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 2800);
   };
 
-  // Load progress photos from local IndexedDB
+  // Recover from IndexedDB mirror if localStorage was empty/cleared, and load photos
   useEffect(() => {
     void getAllProgressPhotos().then(setPhotos);
+    if (!localStorage.getItem('macrocore_state_v2')) {
+      void loadStateFromIdbMirror().then((recovered) => {
+        if (recovered && (recovered.entries.length > 0 || recovered.aiSettings.apiKey)) {
+          setState(recovered);
+        }
+      });
+    }
   }, []);
 
-  // Persist state to localStorage on every change
+  // Persist dual copy (localStorage + IndexedDB) on every change
   useEffect(() => {
     saveAppState(state);
   }, [state]);
@@ -94,10 +108,14 @@ export function App() {
     [state.aiUsage, currentMonth]
   );
 
-  const checkInDue = useMemo(
-    () => isCheckInDue(state.profile, state.checkIns),
-    [state.profile, state.checkIns]
-  );
+  // Only show check-in banner/dot when adaptive TDEE genuinely has enough data
+  const checkInDue = useMemo(() => {
+    if (!state.profile || !state.targets) return false;
+    const analysis = analyzeAdaptiveTdee(state.profile, state.targets, state.weights, state.entries, today);
+    return isCheckInDue(state.profile, state.checkIns, analysis.hasEnoughData);
+  }, [state.profile, state.targets, state.weights, state.entries, state.checkIns, today]);
+
+  const hybridContext = useMemo(() => readHybridTodayContext(selectedDate), [selectedDate]);
 
   const pinnedFoods = useMemo(
     () => state.foodLibrary.filter((f) => f.pinned),
@@ -238,7 +256,9 @@ export function App() {
     setState((prev) => ({
       ...prev,
       foodLibrary: prev.foodLibrary.map((f) =>
-        f.id === foodId ? { ...f, pinned: !f.pinned, defaultMealType: f.defaultMealType ?? 'breakfast' } : f
+        f.id === foodId
+          ? { ...f, pinned: !f.pinned, defaultMealType: f.defaultMealType ?? 'breakfast' }
+          : f
       ),
     }));
   };
@@ -463,9 +483,12 @@ export function App() {
     );
   }
 
+  const activeModelShort =
+    GEMINI_MODELS[state.aiSettings.primaryModel]?.shortLabel ?? '3.5 Lite';
+
   return (
     <div className="min-h-screen bg-black text-zinc-100 flex flex-col">
-      {/* Subtle OLED Top Brand Strip */}
+      {/* Minimalist OLED Top Brand Strip + 1-tap Hybrid Coach Switcher */}
       <header className="sticky top-0 z-30 bg-black/90 backdrop-blur-md border-b border-zinc-950">
         <div className="max-w-lg mx-auto px-4 h-12 flex items-center justify-between">
           <div className="flex items-center gap-2">
@@ -476,15 +499,19 @@ export function App() {
           </div>
           <div className="flex items-center gap-2 text-[10px] font-mono text-zinc-500">
             <span className="px-2 py-0.5 rounded-full bg-zinc-950 border border-zinc-900">
-              {state.aiSettings.primaryModel === 'gemini-4-hydrogen'
-                ? 'Hydrogen'
-                : state.aiSettings.primaryModel === 'gemini-3.5-flash-lite'
-                  ? '3.5 Lite'
-                  : '3.8 Flash'}
+              {activeModelShort}
             </span>
-            <span className="px-2 py-0.5 rounded-full bg-zinc-950 border border-zinc-900">
+            <span className="px-2 py-0.5 rounded-full bg-zinc-950 border border-zinc-900 text-zinc-300">
               {latestWeightKg.toFixed(1)} kg
             </span>
+            <a
+              href={HYBRID_COACH_URL}
+              className="px-2 py-0.5 rounded-full bg-zinc-950 border border-zinc-800 text-zinc-200 hover:border-[var(--accent)] flex items-center gap-1 transition-colors"
+              title="Abrir Hybrid Coach (Entrenamientos)"
+            >
+              <Dumbbell className="w-3 h-3" style={{ color: 'var(--accent)' }} />
+              <span>Gym</span>
+            </a>
           </div>
         </div>
       </header>
@@ -503,6 +530,7 @@ export function App() {
             latestWeightKg={latestWeightKg}
             waterMl={state.waterByDate[selectedDate] ?? 0}
             checkInDue={checkInDue}
+            hybridContext={hybridContext}
             onOpenLogger={(tab, meal) => {
               setLoggerTab(tab);
               setLoggerMeal(meal);
@@ -523,25 +551,17 @@ export function App() {
         )}
 
         {activeTab === 'progress' && (
-          <ProgressView
+          <ProgressHubView
             profile={state.profile}
             targets={state.targets}
             weights={state.weights}
             entries={state.entries}
             checkIns={state.checkIns}
-            onLogWeight={handleLogWeight}
-            onDeleteWeight={handleDeleteWeight}
-            onAcceptCheckIn={handleAcceptCheckIn}
-          />
-        )}
-
-        {activeTab === 'body' && (
-          <BodyView
-            profile={state.profile}
-            weights={state.weights}
             tapeMeasurements={state.tapeMeasurements}
             photos={photos}
             onLogWeight={handleLogWeight}
+            onDeleteWeight={handleDeleteWeight}
+            onAcceptCheckIn={handleAcceptCheckIn}
             onAddTapeMeasurement={handleAddTapeMeasurement}
             onDeleteTapeMeasurement={handleDeleteTapeMeasurement}
             onAddPhoto={handleAddPhoto}
@@ -564,9 +584,9 @@ export function App() {
         )}
       </main>
 
-      {/* OLED Bottom Navigation Bar (5 tabs) */}
+      {/* Minimalist 4-Item OLED Bottom Navigation Bar */}
       <nav className="fixed bottom-0 inset-x-0 z-40 bg-black/95 backdrop-blur-md border-t border-zinc-900 bottom-nav-safe">
-        <div className="max-w-lg mx-auto px-2 h-16 grid grid-cols-5 items-center">
+        <div className="max-w-lg mx-auto px-4 h-16 grid grid-cols-4 items-center">
           <button
             onClick={() => setActiveTab('today')}
             className="flex flex-col items-center justify-center gap-1 py-1 rounded-xl focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
@@ -582,10 +602,10 @@ export function App() {
             style={{ color: activeTab === 'progress' ? 'var(--accent)' : '#71717A' }}
           >
             <Activity className="w-5 h-5" />
-            <span className="text-[10px] font-medium">TDEE</span>
+            <span className="text-[10px] font-medium">Progreso</span>
             {checkInDue && (
               <span
-                className="w-2 h-2 rounded-full absolute top-1 right-4"
+                className="w-2 h-2 rounded-full absolute top-1 right-6"
                 style={{ backgroundColor: 'var(--accent)' }}
               />
             )}
@@ -601,16 +621,7 @@ export function App() {
             <span className="w-10 h-10 -mt-3 rounded-2xl accent-btn flex items-center justify-center shadow-lg">
               <Camera className="w-5 h-5" />
             </span>
-            <span className="text-[10px] font-medium text-zinc-400">Escanear</span>
-          </button>
-
-          <button
-            onClick={() => setActiveTab('body')}
-            className="flex flex-col items-center justify-center gap-1 py-1 rounded-xl focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
-            style={{ color: activeTab === 'body' ? 'var(--accent)' : '#71717A' }}
-          >
-            <Ruler className="w-5 h-5" />
-            <span className="text-[10px] font-medium">Cuerpo</span>
+            <span className="text-[10px] font-medium text-zinc-400">Registrar</span>
           </button>
 
           <button

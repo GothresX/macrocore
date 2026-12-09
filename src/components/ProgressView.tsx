@@ -182,11 +182,11 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
   );
 
   return (
-    <div className="space-y-4 pb-safe pt-2">
+    <div className="space-y-4">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-lg font-semibold tracking-tight text-zinc-100">Progreso Metabólico</h1>
-          <p className="text-xs text-zinc-500">Tendencia suavizada (EMA) y gasto energético adaptativo</p>
+          <h1 className="text-base font-semibold tracking-tight text-zinc-100">Tendencia y TDEE</h1>
+          <p className="text-xs text-zinc-500">Peso suavizado (EMA) y gasto real</p>
         </div>
         <div className="flex bg-[#09090B] border border-zinc-900 rounded-xl p-0.5 text-[11px] font-mono">
           {([14, 30, 90] as const).map((r) => (

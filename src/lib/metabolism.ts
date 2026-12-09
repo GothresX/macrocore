@@ -7,12 +7,13 @@ import {
   WeightEntry,
 } from '../types';
 
+// Pure NEAT multipliers (without double-counting structured training sessions)
 export const ACTIVITY_MULTIPLIERS: Record<ActivityLevel, number> = {
   sedentary: 1.2,
-  light: 1.375,
-  moderate: 1.55,
-  active: 1.725,
-  very_active: 1.9,
+  light: 1.32,
+  moderate: 1.44,
+  active: 1.56,
+  very_active: 1.7,
 };
 
 export const ACTIVITY_LABELS: Record<ActivityLevel, { title: string; desc: string }> = {
@@ -79,8 +80,8 @@ export function calculateBmr(profile: UserProfile): number {
 export function calculateInitialTdee(profile: UserProfile): number {
   const bmr = calculateBmr(profile);
   const neatFactor = ACTIVITY_MULTIPLIERS[profile.activityLevel];
-  // Training bonus: modest +25 kcal/day equivalent per weekly strength/cardio session (avoids overcounting)
-  const trainingBonus = Math.min(profile.trainingDaysPerWeek, 7) * 32;
+  // Structured training sessions bonus (~28 kcal/day avg per weekly Heavy Duty / cardio session)
+  const trainingBonus = Math.min(profile.trainingDaysPerWeek, 7) * 28;
   return Math.round(bmr * neatFactor + trainingBonus);
 }
 
@@ -354,13 +355,14 @@ export function analyzeAdaptiveTdee(
   };
 }
 
-export function isCheckInDue(profile: UserProfile | null, checkIns: CheckInRecord[]): boolean {
-  if (!profile) return false;
+export function isCheckInDue(
+  profile: UserProfile | null,
+  checkIns: CheckInRecord[],
+  hasEnoughData: boolean
+): boolean {
+  if (!profile || !hasEnoughData) return false;
   const today = toDateKey();
-  if (checkIns.length === 0) {
-    const startKey = profile.createdAt.slice(0, 10);
-    return daysBetween(startKey, today) >= 7;
-  }
+  if (checkIns.length === 0) return true;
   const latest = [...checkIns].sort((a, b) => b.date.localeCompare(a.date))[0];
   return daysBetween(latest.date, today) >= 7;
 }

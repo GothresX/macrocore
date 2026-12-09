@@ -1,16 +1,18 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Barcode,
-  Camera,
   Check,
   ChevronLeft,
   ChevronRight,
   Copy,
   Droplets,
+  Dumbbell,
+  ExternalLink,
   Pencil,
   Pin,
   Plus,
   Scale,
+  Search,
   Sparkles,
   Star,
   Trash2,
@@ -19,6 +21,7 @@ import {
 } from 'lucide-react';
 import { FoodItem, LoggedFoodEntry, MacroTargets, MealType, UserProfile, WeightEntry } from '../types';
 import { addDays, formatFullDate, toDateKey } from '../lib/metabolism';
+import { HYBRID_COACH_URL, HybridTodayContext } from '../lib/hybridSync';
 
 export type LoggerInitialTab = 'ai_photo' | 'barcode' | 'label_ocr' | 'manual';
 
@@ -33,6 +36,7 @@ interface TodayViewProps {
   latestWeightKg: number;
   waterMl: number;
   checkInDue: boolean;
+  hybridContext: HybridTodayContext;
   onOpenLogger: (tab: LoggerInitialTab, mealType: MealType) => void;
   onQuickLogPinned: (item: FoodItem) => void;
   onUpdatePinnedItem: (item: FoodItem) => void;
@@ -73,6 +77,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
   latestWeightKg,
   waterMl,
   checkInDue,
+  hybridContext,
   onOpenLogger,
   onQuickLogPinned,
   onUpdatePinnedItem,
@@ -87,11 +92,16 @@ export const TodayView: React.FC<TodayViewProps> = ({
   onGoToCheckIn,
 }) => {
   const todayKey = toDateKey();
-  const [quickWeight, setQuickWeight] = useState<string>(String(latestWeightKg));
+  const [quickWeight, setQuickWeight] = useState<string>(String(todayWeight?.weightKg ?? latestWeightKg));
   const [weightSavedFlash, setWeightSavedFlash] = useState(false);
   const [savedLibIds, setSavedLibIds] = useState<Record<string, boolean>>({});
   const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
   const [editingPinned, setEditingPinned] = useState<FoodItem | null>(null);
+
+  // Sync quick-weight input cleanly whenever selectedDate or latestWeight changes
+  useEffect(() => {
+    setQuickWeight(String(todayWeight?.weightKg ?? latestWeightKg));
+  }, [selectedDate, todayWeight?.weightKg, latestWeightKg]);
 
   const dayEntries = useMemo(
     () => entries.filter((e) => e.date === selectedDate),
@@ -117,7 +127,8 @@ export const TodayView: React.FC<TodayViewProps> = ({
 
   const radius = 56;
   const circumference = 2 * Math.PI * radius;
-  const strokeOffset = circumference * (1 - Math.min(1, kcalConsumed / Math.max(1, targets.calories)));
+  const strokeOffset =
+    circumference * (1 - Math.min(1, kcalConsumed / Math.max(1, targets.calories)));
 
   const handleSaveWeight = (e: React.FormEvent) => {
     e.preventDefault();
@@ -125,7 +136,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
     if (!Number.isFinite(val) || val < 25 || val > 300) return;
     onQuickLogWeight(Number(val.toFixed(1)));
     setWeightSavedFlash(true);
-    setTimeout(() => setWeightSavedFlash(false), 1800);
+    setTimeout(() => setWeightSavedFlash(false), 1500);
   };
 
   const getDefaultMealForNow = (): MealType => {
@@ -144,7 +155,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
   };
 
   return (
-    <div className="space-y-4 pb-safe">
+    <div className="space-y-3.5 pb-safe">
       {/* Top Date Navigator */}
       <div className="flex items-center justify-between pt-2">
         <button
@@ -174,7 +185,30 @@ export const TodayView: React.FC<TodayViewProps> = ({
         </button>
       </div>
 
-      {/* Weekly Check-In Banner */}
+      {/* Minimalist Hybrid Coach Context Strip (Same-Origin Sync) */}
+      <a
+        href={HYBRID_COACH_URL}
+        className="oled-card px-3.5 py-2.5 flex items-center justify-between gap-2.5 hover:border-zinc-700 transition-colors"
+      >
+        <div className="flex items-center gap-2.5 min-w-0">
+          <Dumbbell className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent)' }} />
+          <div className="min-w-0">
+            <div className="text-xs font-medium text-zinc-200 truncate flex items-center gap-1.5">
+              <span>{hybridContext.sessionTitle}</span>
+              {hybridContext.completedToday && (
+                <span className="text-[10px] text-emerald-400 font-mono">✓ Hecho</span>
+              )}
+              {hybridContext.isDeload && (
+                <span className="text-[10px] text-amber-400 font-mono">Descarga</span>
+              )}
+            </div>
+            <div className="text-[10px] text-zinc-500 truncate">{hybridContext.nutritionHint}</div>
+          </div>
+        </div>
+        <ExternalLink className="w-3.5 h-3.5 text-zinc-600 shrink-0" />
+      </a>
+
+      {/* Weekly Check-In Banner (ONLY shown when real adaptive data is ready) */}
       {checkInDue && (
         <button
           onClick={onGoToCheckIn}
@@ -185,13 +219,13 @@ export const TodayView: React.FC<TodayViewProps> = ({
           }}
         >
           <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-black/60 flex items-center justify-center">
+            <div className="w-8 h-8 rounded-xl bg-black/60 flex items-center justify-center">
               <Sparkles className="w-4 h-4" style={{ color: 'var(--accent)' }} />
             </div>
             <div>
-              <div className="text-xs font-semibold text-zinc-100">Check-In Semanal disponible</div>
+              <div className="text-xs font-semibold text-zinc-100">Check-In Semanal listo</div>
               <div className="text-[11px] text-zinc-300">
-                Revisa tu gasto metabólico real (TDEE) y ajusta tu meta fija.
+                Tu TDEE real fue recalculado con tus últimos datos.
               </div>
             </div>
           </div>
@@ -252,7 +286,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
               <span className="font-mono tabular-nums text-zinc-200">{kcalPct}%</span>
             </div>
             <div className="flex items-center justify-between text-[11px] text-zinc-500 px-0.5">
-              <span>Gasto estimado (TDEE)</span>
+              <span>TDEE estimado</span>
               <span className="font-mono tabular-nums text-zinc-300">{targets.estimatedTdee} kcal</span>
             </div>
           </div>
@@ -324,40 +358,66 @@ export const TodayView: React.FC<TodayViewProps> = ({
         </div>
       </div>
 
-      {/* Quick Action Bar: Photo AI / Barcode / Manual */}
-      <div className="grid grid-cols-3 gap-2">
-        <button
-          onClick={() => onOpenLogger('ai_photo', getDefaultMealForNow())}
-          className="py-3 px-2.5 rounded-2xl accent-btn flex flex-col items-center justify-center gap-1"
-        >
-          <Camera className="w-4 h-4" />
-          <span className="text-[11px] font-semibold">Foto / Voz IA</span>
-        </button>
+      {/* Minimalist Quick Secondary Actions (Camera hero is centered in bottom nav) */}
+      <div className="grid grid-cols-2 gap-2">
         <button
           onClick={() => onOpenLogger('barcode', getDefaultMealForNow())}
-          className="py-3 px-2.5 rounded-2xl oled-card-elevated hover:border-zinc-700 flex flex-col items-center justify-center gap-1 text-zinc-100"
+          className="py-2.5 px-3 rounded-xl oled-card hover:border-zinc-700 flex items-center justify-center gap-2 text-xs text-zinc-200"
         >
           <Barcode className="w-4 h-4" style={{ color: 'var(--accent)' }} />
-          <span className="text-[11px] font-medium">Código / Etiqueta</span>
+          <span>Código / Etiqueta</span>
         </button>
         <button
           onClick={() => onOpenLogger('manual', getDefaultMealForNow())}
-          className="py-3 px-2.5 rounded-2xl oled-card-elevated hover:border-zinc-700 flex flex-col items-center justify-center gap-1 text-zinc-100"
+          className="py-2.5 px-3 rounded-xl oled-card hover:border-zinc-700 flex items-center justify-center gap-2 text-xs text-zinc-200"
         >
-          <Plus className="w-4 h-4" style={{ color: 'var(--accent)' }} />
-          <span className="text-[11px] font-medium">Buscar / Manual</span>
+          <Search className="w-4 h-4" style={{ color: 'var(--accent)' }} />
+          <span>Buscar / Manual</span>
         </button>
       </div>
 
+      {/* Discreet Quick Weigh-In Card — ONLY appears if weight for selectedDate hasn't been logged yet */}
+      {!todayWeight && (
+        <div className="oled-card px-4 py-2.5 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <Scale className="w-4 h-4 text-zinc-400 shrink-0" />
+            <div>
+              <div className="text-xs font-medium text-zinc-200">Pesaje pendiente</div>
+              <div className="text-[10px] text-zinc-500">Alimenta tendencia EMA y % grasa</div>
+            </div>
+          </div>
+          <form onSubmit={handleSaveWeight} className="flex items-center gap-1.5">
+            <input
+              type="number"
+              step="0.1"
+              value={quickWeight}
+              onChange={(e) => setQuickWeight(e.target.value)}
+              aria-label="Peso en kilogramos"
+              className="w-16 bg-black border border-zinc-800 rounded-lg px-2 py-1.5 text-xs font-mono tabular-nums text-right focus:outline-none focus:border-[var(--accent)]"
+            />
+            <button
+              type="submit"
+              className="px-2.5 py-1.5 rounded-lg text-xs font-medium border border-zinc-800 bg-zinc-950 text-zinc-200 hover:border-[var(--accent)]"
+            >
+              {weightSavedFlash ? (
+                <Check className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
+              ) : (
+                'kg'
+              )}
+            </button>
+          </form>
+        </div>
+      )}
+
       {/* 1-Tap Pinned Meals Strip ("Comidas Fijas") */}
       {pinnedFoods.length > 0 && (
-        <div className="oled-card p-3.5 space-y-2.5">
+        <div className="oled-card p-3.5 space-y-2">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-1.5 text-xs font-medium text-zinc-200">
               <Pin className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
-              <span>Comidas Fijas (registro en 1 toque)</span>
+              <span>Comidas Fijas (1 toque)</span>
             </div>
-            <span className="text-[10px] text-zinc-500">Toca para sumar · Lápiz para editar</span>
+            <span className="text-[10px] text-zinc-500">Toca para sumar</span>
           </div>
 
           <div className="space-y-1.5">
@@ -530,37 +590,6 @@ export const TodayView: React.FC<TodayViewProps> = ({
         </div>
       )}
 
-      {/* Quick Weigh-In Card */}
-      <div className="oled-card px-4 py-3 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5">
-          <Scale className="w-4 h-4 text-zinc-400 shrink-0" />
-          <div>
-            <div className="text-xs font-medium text-zinc-200">
-              {todayWeight ? `Peso registrado: ${todayWeight.weightKg.toFixed(1)} kg` : 'Pesaje del día'}
-            </div>
-            <div className="text-[11px] text-zinc-500">
-              {todayWeight ? 'Actualiza si te pesaste de nuevo' : 'Alimenta tu tendencia EMA y % grasa'}
-            </div>
-          </div>
-        </div>
-        <form onSubmit={handleSaveWeight} className="flex items-center gap-1.5">
-          <input
-            type="number"
-            step="0.1"
-            value={quickWeight}
-            onChange={(e) => setQuickWeight(e.target.value)}
-            aria-label="Peso en kilogramos"
-            className="w-16 bg-black border border-zinc-800 rounded-lg px-2 py-1.5 text-xs font-mono tabular-nums text-right focus:outline-none focus:border-[var(--accent)]"
-          />
-          <button
-            type="submit"
-            className="px-2.5 py-1.5 rounded-lg text-xs font-medium border border-zinc-800 bg-zinc-950 text-zinc-200 hover:border-[var(--accent)]"
-          >
-            {weightSavedFlash ? <Check className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} /> : 'kg'}
-          </button>
-        </form>
-      </div>
-
       {/* Meal Sections */}
       <div className="space-y-3">
         {MEAL_META.map((meal) => {
@@ -589,9 +618,9 @@ export const TodayView: React.FC<TodayViewProps> = ({
               </div>
 
               {items.length === 0 ? (
-                <div className="px-4 py-3 text-[11px] text-zinc-600 flex items-center gap-2">
+                <div className="px-4 py-2.5 text-[11px] text-zinc-600 flex items-center gap-2">
                   <Utensils className="w-3 h-3" />
-                  <span>Sin registros en {meal.label.toLowerCase()}</span>
+                  <span>Sin registros</span>
                 </div>
               ) : (
                 <div className="divide-y divide-zinc-900/80">
@@ -657,7 +686,6 @@ export const TodayView: React.FC<TodayViewProps> = ({
                               <button
                                 onClick={() => onPinLoggedEntry(item)}
                                 className="px-2 py-1 rounded-md bg-black border border-zinc-800 text-[11px] text-zinc-300 flex items-center gap-1 hover:border-[var(--accent)]"
-                                title="Fijar en registro de 1 toque"
                               >
                                 <Pin className="w-3 h-3" style={{ color: 'var(--accent)' }} />
                                 Fijar

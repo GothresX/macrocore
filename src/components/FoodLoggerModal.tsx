@@ -24,6 +24,7 @@ import {
   AiSettings,
   AiUsageLogEntry,
   FoodItem,
+  GeminiModelId,
   LoggedFoodEntry,
   MealType,
 } from '../types';
@@ -144,6 +145,21 @@ export const FoodLoggerModal: React.FC<FoodLoggerModalProps> = ({
     if (isOpen) {
       setTab(initialTab);
       setMealType(initialMealType);
+    } else {
+      // Reset transient capture/analysis state cleanly when modal closes
+      setMealPhoto(null);
+      setUserNote('');
+      setAiError(null);
+      setMealAnalysis(null);
+      setPlateIngredients([]);
+      setSaveDishToLib(false);
+      setBarcodeError(null);
+      setBarcodeNotFoundCode(null);
+      setScannedFood(null);
+      setLabelPhoto(null);
+      setLabelError(null);
+      setLabelResult(null);
+      setLabelBarcodeHint('');
     }
   }, [isOpen, initialTab, initialMealType]);
 
@@ -233,7 +249,7 @@ export const FoodLoggerModal: React.FC<FoodLoggerModalProps> = ({
     recognition.start();
   };
 
-  const handleAnalyzeMeal = async () => {
+  const handleAnalyzeMeal = async (forceModel?: GeminiModelId) => {
     setAiError(null);
     setAiLoading(true);
     try {
@@ -244,6 +260,7 @@ export const FoodLoggerModal: React.FC<FoodLoggerModalProps> = ({
         imageBase64: mealPhoto?.base64,
         mimeType: mealPhoto?.mimeType,
         userNote,
+        forceModel,
       });
       setMealAnalysis(result);
       setPlateIngredients(result.ingredients);
@@ -706,7 +723,7 @@ export const FoodLoggerModal: React.FC<FoodLoggerModalProps> = ({
                   </div>
                   <div>
                     <div className="text-sm font-medium text-zinc-100">
-                      Snap & Describe con Gemini 4 Hydrogen
+                      Snap & Describe con Gemini IA
                     </div>
                     <p className="text-xs text-zinc-500 mt-1">
                       Toma una foto a tu plato o descríbelo abajo por texto/voz. La IA lo desglosará en ingredientes editables.
@@ -797,7 +814,7 @@ export const FoodLoggerModal: React.FC<FoodLoggerModalProps> = ({
                 <button
                   type="button"
                   disabled={aiLoading || (!mealPhoto && !userNote.trim())}
-                  onClick={handleAnalyzeMeal}
+                  onClick={() => void handleAnalyzeMeal()}
                   className="w-full py-3.5 rounded-xl accent-btn text-sm flex items-center justify-center gap-2 disabled:opacity-40"
                 >
                   {aiLoading ? (
@@ -961,16 +978,27 @@ export const FoodLoggerModal: React.FC<FoodLoggerModalProps> = ({
                   </label>
 
                   <div className="flex gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMealAnalysis(null);
-                        setPlateIngredients([]);
-                      }}
-                      className="px-4 py-3 rounded-xl border border-zinc-800 text-xs text-zinc-300"
-                    >
-                      Reanalizar
-                    </button>
+                    {mealAnalysis.modelUsed !== 'gemini-4-hydrogen' ? (
+                      <button
+                        type="button"
+                        disabled={aiLoading}
+                        onClick={() => void handleAnalyzeMeal('gemini-4-hydrogen')}
+                        className="px-3 py-3 rounded-xl border border-zinc-800 text-xs text-zinc-300 hover:border-zinc-600 disabled:opacity-40"
+                      >
+                        {aiLoading ? '...' : 'Con Hydrogen'}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMealAnalysis(null);
+                          setPlateIngredients([]);
+                        }}
+                        className="px-4 py-3 rounded-xl border border-zinc-800 text-xs text-zinc-300"
+                      >
+                        Reanalizar
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={handleConfirmPlate}
