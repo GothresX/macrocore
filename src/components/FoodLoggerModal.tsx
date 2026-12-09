@@ -13,7 +13,9 @@ import {
   Pin,
   Plus,
   Search,
+  Send,
   Sparkles,
+  Square,
   Trash2,
   X,
 } from 'lucide-react';
@@ -74,6 +76,62 @@ const QUICK_EXTRAS: Array<{
   { label: '+1 huevo entero', grams: 55, kcal: 78, p: 6.5, c: 0.6, f: 5.3 },
 ];
 
+interface SpeechRecognitionAlt {
+  transcript: string;
+  confidence?: number;
+}
+
+interface SpeechRecognitionResultItem {
+  isFinal: boolean;
+  length: number;
+  [index: number]: SpeechRecognitionAlt;
+}
+
+interface SpeechRecognitionEventLike {
+  resultIndex?: number;
+  results: {
+    length: number;
+    [index: number]: SpeechRecognitionResultItem;
+  };
+}
+
+interface SpeechRecognitionErrorEventLike {
+  error?: string;
+}
+
+interface SpeechRecognitionInstance {
+  lang: string;
+  continuous: boolean;
+  interimResults: boolean;
+  maxAlternatives: number;
+  onresult: ((event: SpeechRecognitionEventLike) => void) | null;
+  onerror: ((event: SpeechRecognitionErrorEventLike) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+  abort?: () => void;
+}
+
+function mergeTranscript(base: string, addition: string): string {
+  const a = base.trim();
+  const b = addition.trim();
+  if (!a) return b;
+  if (!b) return a;
+  // Deduplicate boundary word echo that Android Chrome emits on continuous restarts
+  const aWords = a.split(/\s+/);
+  const bWords = b.split(/\s+/);
+  const maxOverlap = Math.min(4, aWords.length, bWords.length);
+  for (let k = maxOverlap; k >= 1; k--) {
+    const tail = aWords.slice(-k).join(' ').toLowerCase();
+    const head = bWords.slice(0, k).join(' ').toLowerCase();
+    if (tail === head) {
+      const rest = bWords.slice(k).join(' ');
+      return rest ? `${a} ${rest}` : a;
+    }
+  }
+  return `${a} ${b}`;
+}
+
 export const FoodLoggerModal: React.FC<FoodLoggerModalProps> = ({
   isOpen,
   initialTab,
@@ -96,8 +154,17 @@ export const FoodLoggerModal: React.FC<FoodLoggerModalProps> = ({
   // Tab 1: AI Photo / Voice
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const galleryInputRef = useRef<HTMLInputElement>(null);
+  const liveTranscriptRef = useRef<HTMLDivElement>(null);
+  const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
+  const keepListeningRef = useRef(false);
+  const committedTextRef = useRef('');
+  const sessionFinalRef = useRef('');
+  const sessionInterimRef = useRef('');
+  const restartTimerRef = useRef<number | null>(null);
+  const consecutiveNetErrsRef = useRef(0);
   const [mealPhoto, setMealPhoto] = useState<CompressedImage | null>(null);
   const [userNote, setUserNote] = useState('');
+  const [interimTranscript, setInterimTranscript] = useState('');
   const [isListening, setIsListening] = useState(false);
   const [aiLoading, setAiLoading] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
@@ -141,12 +208,46 @@ export const FoodLoggerModal: React.FC<FoodLoggerModalProps> = ({
   const [mSaveLib, setMSaveLib] = useState(true);
   const [mPin, setMPin] = useState(false);
 
+  const stopVoiceAndFlush = (clearText = false): string => {
+    keepListeningRef.current = false;
+    if (restartTimerRef.current !== null) {
+      window.clearTimeout(restartTimerRef.current);
+      restartTimerRef.current = null;
+    }
+    const fullText = clearText
+      ? ''
+      : mergeTranscript(
+          mergeTranscript(committedTextRef.current, sessionFinalRef.current),
+          sessionInterimRef.current
+        );
+    committedTextRef.current = fullText;
+    sessionFinalRef.current = '';
+    sessionInterimRef.current = '';
+    consecutiveNetErrsRef.current = 0;
+    if (recognitionRef.current) {
+      try {
+        recognitionRef.current.onresult = null;
+        recognitionRef.current.onerror = null;
+        recognitionRef.current.onend = null;
+        recognitionRef.current.stop();
+      } catch {
+        // Ignore stop race
+      }
+      recognitionRef.current = null;
+    }
+    setIsListening(false);
+    setInterimTranscript('');
+    setUserNote(fullText);
+    return fullText;
+  };
+
   useEffect(() => {
     if (isOpen) {
       setTab(initialTab);
       setMealType(initialMealType);
     } else {
-      // Reset transient capture/analysis state cleanly when modal closes
+      // Reset transient capture/analysis/voice state cleanly when modal closes
+      stopVoiceAndFlush(true);
       setMealPhoto(null);
       setUserNote('');
       setAiError(null);
@@ -162,6 +263,27 @@ export const FoodLoggerModal: React.FC<FoodLoggerModalProps> = ({
       setLabelBarcodeHint('');
     }
   }, [isOpen, initialTab, initialMealType]);
+
+  // Stop voice dictation when leaving Foto IA tab or unmounting
+  useEffect(() => {
+    if (!isOpen || tab !== 'ai_photo') {
+      if (keepListeningRef.current || recognitionRef.current) {
+        stopVoiceAndFlush(false);
+      }
+    }
+    return () => {
+      if (keepListeningRef.current || recognitionRef.current) {
+        stopVoiceAndFlush(false);
+      }
+    };
+  }, [isOpen, tab]);
+
+  // Keep live dictation transcript auto-scrolled to latest words
+  useEffect(() => {
+    if (isListening && liveTranscriptRef.current) {
+      liveTranscriptRef.current.scrollTop = liveTranscriptRef.current.scrollHeight;
+    }
+  }, [isListening, userNote, interimTranscript]);
 
   // Clean up camera scanner on tab change or close
   const stopScanner = async () => {
@@ -221,35 +343,174 @@ export const FoodLoggerModal: React.FC<FoodLoggerModalProps> = ({
     e.target.value = '';
   };
 
+  const startRecognitionInstance = () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const SpeechRec = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (!SpeechRec) {
+      keepListeningRef.current = false;
+      setIsListening(false);
+      setAiError('Tu navegador no soporta dictado por voz. Escribe el detalle manualmente.');
+      return;
+    }
+
+    const recognition: SpeechRecognitionInstance = new SpeechRec();
+    recognition.lang = 'es-CO';
+    recognition.continuous = true;
+    recognition.interimResults = true;
+    recognition.maxAlternatives = 1;
+
+    sessionFinalRef.current = '';
+    sessionInterimRef.current = '';
+    recognitionRef.current = recognition;
+
+    recognition.onresult = (event: SpeechRecognitionEventLike) => {
+      consecutiveNetErrsRef.current = 0;
+      let finalText = '';
+      let interimText = '';
+      for (let i = 0; i < event.results.length; i++) {
+        const res = event.results[i];
+        const chunk = (res?.[0]?.transcript || '').trim();
+        if (!chunk) continue;
+        if (res.isFinal) {
+          finalText = mergeTranscript(finalText, chunk);
+        } else {
+          interimText = mergeTranscript(interimText, chunk);
+        }
+      }
+      sessionFinalRef.current = finalText;
+      sessionInterimRef.current = interimText;
+      const mergedCommitted = mergeTranscript(committedTextRef.current, finalText);
+      setUserNote(mergedCommitted);
+      setInterimTranscript(interimText);
+    };
+
+    recognition.onerror = (event: SpeechRecognitionErrorEventLike) => {
+      const code = event?.error || '';
+      // Silence/pauses emit no-speech on Chrome/Android: ignore so onend restarts seamlessly
+      if (code === 'no-speech' || code === 'aborted') {
+        return;
+      }
+      if (code === 'not-allowed' || code === 'service-not-allowed') {
+        keepListeningRef.current = false;
+        setIsListening(false);
+        setAiError('Permiso de micrófono bloqueado. Habilita el micrófono en tu navegador para dictar.');
+        return;
+      }
+      if (code === 'audio-capture') {
+        keepListeningRef.current = false;
+        setIsListening(false);
+        setAiError('No se detectó un micrófono activo en este dispositivo.');
+        return;
+      }
+      if (code === 'network') {
+        consecutiveNetErrsRef.current += 1;
+        if (consecutiveNetErrsRef.current >= 3) {
+          keepListeningRef.current = false;
+          setIsListening(false);
+          setAiError('Error de red en el dictado por voz. Verifica tu conexión e intenta de nuevo.');
+        }
+      }
+    };
+
+    recognition.onend = () => {
+      recognitionRef.current = null;
+      // Flush finalized + any trailing unfinalized words so Android Chrome pauses never drop words
+      const flushedSession = mergeTranscript(sessionFinalRef.current, sessionInterimRef.current);
+      if (flushedSession) {
+        committedTextRef.current = mergeTranscript(committedTextRef.current, flushedSession);
+        setUserNote(committedTextRef.current);
+      }
+      sessionFinalRef.current = '';
+      sessionInterimRef.current = '';
+      setInterimTranscript('');
+
+      if (keepListeningRef.current) {
+        const delayMs = consecutiveNetErrsRef.current > 0 ? 450 : 120;
+        restartTimerRef.current = window.setTimeout(() => {
+          restartTimerRef.current = null;
+          if (keepListeningRef.current) {
+            startRecognitionInstance();
+          }
+        }, delayMs);
+      } else {
+        setIsListening(false);
+      }
+    };
+
+    try {
+      recognition.start();
+    } catch {
+      // Retry once if previous session was still releasing audio focus
+      if (keepListeningRef.current) {
+        restartTimerRef.current = window.setTimeout(() => {
+          restartTimerRef.current = null;
+          if (keepListeningRef.current) startRecognitionInstance();
+        }, 260);
+      }
+    }
+  };
+
   const toggleVoiceInput = () => {
+    if (isListening) {
+      stopVoiceAndFlush(false);
+      return;
+    }
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const SpeechRec = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
     if (!SpeechRec) {
       setAiError('Tu navegador no soporta dictado por voz. Escribe el detalle manualmente.');
       return;
     }
-    if (isListening) {
-      setIsListening(false);
-      return;
-    }
-    const recognition = new SpeechRec();
-    recognition.lang = 'es-CO';
-    recognition.interimResults = false;
-    recognition.maxAlternatives = 1;
+    setAiError(null);
+    committedTextRef.current = userNote.trim();
+    sessionFinalRef.current = '';
+    sessionInterimRef.current = '';
+    consecutiveNetErrsRef.current = 0;
+    keepListeningRef.current = true;
     setIsListening(true);
-    recognition.onresult = (event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => {
-      const text = event.results?.[0]?.[0]?.transcript || '';
-      if (text) {
-        setUserNote((prev) => (prev ? `${prev} ${text}` : text));
-      }
-      setIsListening(false);
-    };
-    recognition.onerror = () => setIsListening(false);
-    recognition.onend = () => setIsListening(false);
-    recognition.start();
+    setInterimTranscript('');
+    startRecognitionInstance();
   };
 
-  const handleAnalyzeMeal = async (forceModel?: GeminiModelId) => {
+  const clearVoiceNote = () => {
+    committedTextRef.current = '';
+    sessionFinalRef.current = '';
+    sessionInterimRef.current = '';
+    setUserNote('');
+    setInterimTranscript('');
+    // If actively dictating, recycle SpeechRecognition so prior event.results don't replay
+    if (keepListeningRef.current) {
+      if (restartTimerRef.current !== null) {
+        window.clearTimeout(restartTimerRef.current);
+        restartTimerRef.current = null;
+      }
+      if (recognitionRef.current) {
+        try {
+          recognitionRef.current.onresult = null;
+          recognitionRef.current.onerror = null;
+          recognitionRef.current.onend = null;
+          recognitionRef.current.stop();
+        } catch {
+          // Ignore stop race
+        }
+        recognitionRef.current = null;
+      }
+      restartTimerRef.current = window.setTimeout(() => {
+        restartTimerRef.current = null;
+        if (keepListeningRef.current) startRecognitionInstance();
+      }, 150);
+    }
+  };
+
+  const combinedLiveNote = mergeTranscript(userNote, interimTranscript);
+
+  const handleAnalyzeMeal = async (forceModel?: GeminiModelId, overrideNote?: string) => {
+    const activeNote =
+      overrideNote !== undefined
+        ? overrideNote
+        : isListening
+          ? stopVoiceAndFlush(false)
+          : userNote;
     setAiError(null);
     setAiLoading(true);
     try {
@@ -259,7 +520,7 @@ export const FoodLoggerModal: React.FC<FoodLoggerModalProps> = ({
         monthSpentUsd,
         imageBase64: mealPhoto?.base64,
         mimeType: mealPhoto?.mimeType,
-        userNote,
+        userNote: activeNote,
         forceModel,
       });
       setMealAnalysis(result);
@@ -364,6 +625,7 @@ export const FoodLoggerModal: React.FC<FoodLoggerModalProps> = ({
     }
 
     onAddEntries(entriesToAdd);
+    stopVoiceAndFlush(true);
     setMealPhoto(null);
     setUserNote('');
     setMealAnalysis(null);
@@ -676,7 +938,7 @@ export const FoodLoggerModal: React.FC<FoodLoggerModalProps> = ({
               <div className="flex items-start gap-2.5">
                 <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
                 <div className="text-xs text-zinc-300">
-                  <strong className="text-amber-300">Falta tu API Key gratuita de Gemini.</strong> Pégala en Ajustes para activar el análisis visual con <span className="font-mono">gemini-4-hydrogen</span>.
+                  <strong className="text-amber-300">Falta tu API Key gratuita de Gemini.</strong> Pégala en Ajustes para activar el análisis visual y por voz con Gemini IA.
                 </div>
               </div>
               <button
@@ -771,37 +1033,119 @@ export const FoodLoggerModal: React.FC<FoodLoggerModalProps> = ({
                 </div>
               )}
 
-              {/* Context Note + Voice Input */}
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between">
+              {/* Context Note + Gemini-style Live Streaming Voice Input */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
                   <label className="text-xs text-zinc-400">
-                    Contexto opcional (o registra solo con texto/voz)
+                    {isListening
+                      ? 'Dictado continuo en vivo (es-CO)'
+                      : 'Contexto opcional (o dicta por voz)'}
                   </label>
-                  <button
-                    type="button"
-                    onClick={toggleVoiceInput}
-                    className="text-[11px] flex items-center gap-1 px-2 py-1 rounded-lg border transition-colors"
-                    style={
-                      isListening
-                        ? {
-                            backgroundColor: 'var(--accent-soft)',
-                            borderColor: 'var(--accent)',
-                            color: 'var(--accent)',
-                          }
-                        : { backgroundColor: '#09090B', borderColor: '#27272A', color: '#A1A1AA' }
-                    }
-                  >
-                    {isListening ? <MicOff className="w-3 h-3" /> : <Mic className="w-3 h-3" />}
-                    {isListening ? 'Escuchando...' : 'Dictar voz'}
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    {(userNote.trim() || interimTranscript.trim()) && (
+                      <button
+                        type="button"
+                        onClick={clearVoiceNote}
+                        className="text-[11px] px-2 py-1 rounded-lg border border-zinc-800 bg-[#09090B] text-zinc-400 hover:text-zinc-200 transition-colors"
+                      >
+                        Limpiar
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={toggleVoiceInput}
+                      data-testid="voice-dictate-btn"
+                      className="text-[11px] font-medium flex items-center gap-1.5 px-2.5 py-1 rounded-lg border transition-colors"
+                      style={
+                        isListening
+                          ? {
+                              backgroundColor: 'var(--accent-soft)',
+                              borderColor: 'var(--accent)',
+                              color: 'var(--accent)',
+                            }
+                          : { backgroundColor: '#09090B', borderColor: '#27272A', color: '#E4E4E7' }
+                      }
+                    >
+                      {isListening ? (
+                        <>
+                          <Square className="w-2.5 h-2.5 fill-current" />
+                          Pausar
+                        </>
+                      ) : (
+                        <>
+                          <Mic className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
+                          Dictar voz
+                        </>
+                      )}
+                    </button>
+                  </div>
                 </div>
-                <textarea
-                  rows={2}
-                  value={userNote}
-                  onChange={(e) => setUserNote(e.target.value)}
-                  placeholder='Ej. "180g pechuga a la plancha con 1 cda de aceite de oliva, 1 taza de arroz y medio aguacate"'
-                  className="w-full bg-[#09090B] border border-zinc-800 rounded-xl px-3 py-2.5 text-xs text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-[var(--accent)]"
-                />
+
+                {isListening ? (
+                  <div
+                    className="rounded-xl border bg-[#09090B] overflow-hidden transition-all"
+                    style={{
+                      borderColor: 'var(--accent)',
+                      boxShadow: '0 0 0 1px var(--accent-soft), 0 0 18px -6px var(--accent-glow)',
+                    }}
+                  >
+                    <div className="px-3 py-2 border-b border-zinc-900 bg-black/60 flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="voice-wave" aria-hidden="true">
+                          <span />
+                          <span />
+                          <span />
+                        </span>
+                        <span className="text-[11px] font-medium truncate" style={{ color: 'var(--accent)' }}>
+                          Escuchando… no se detiene hasta enviar
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={toggleVoiceInput}
+                        className="text-[10px] text-zinc-400 hover:text-zinc-200 flex items-center gap-1 shrink-0"
+                        aria-label="Detener micrófono"
+                      >
+                        <MicOff className="w-3 h-3" />
+                        Editar
+                      </button>
+                    </div>
+                    <div
+                      ref={liveTranscriptRef}
+                      data-testid="voice-live-transcript"
+                      className="px-3.5 py-3 min-h-[84px] max-h-[168px] overflow-y-auto text-[13px] leading-relaxed"
+                    >
+                      {!userNote && !interimTranscript ? (
+                        <span className="text-zinc-500">
+                          Habla natural: &ldquo;Me comí 180 gramos de pechuga a la plancha, una taza de arroz blanco y medio aguacate&rdquo;
+                          <span className="voice-caret" aria-hidden="true" />
+                        </span>
+                      ) : (
+                        <>
+                          {userNote && <span className="text-zinc-100">{userNote}</span>}
+                          {userNote && interimTranscript && ' '}
+                          {interimTranscript && (
+                            <span className="italic" style={{ color: 'var(--accent)' }}>
+                              {interimTranscript}
+                            </span>
+                          )}
+                          <span className="voice-caret" aria-hidden="true" />
+                        </>
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <textarea
+                    rows={3}
+                    value={userNote}
+                    onChange={(e) => {
+                      setUserNote(e.target.value);
+                      committedTextRef.current = e.target.value;
+                    }}
+                    placeholder='Ej. "180g pechuga a la plancha con 1 cda de aceite de oliva, 1 taza de arroz y medio aguacate"'
+                    className="w-full bg-[#09090B] border border-zinc-800 rounded-xl px-3 py-2.5 text-xs text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-[var(--accent)] leading-relaxed"
+                  />
+                )}
               </div>
 
               {aiError && (
@@ -810,17 +1154,23 @@ export const FoodLoggerModal: React.FC<FoodLoggerModalProps> = ({
                 </div>
               )}
 
-              {!mealAnalysis && (
+              {(!mealAnalysis || isListening) && (
                 <button
                   type="button"
-                  disabled={aiLoading || (!mealPhoto && !userNote.trim())}
+                  disabled={aiLoading || (!mealPhoto && !combinedLiveNote.trim())}
                   onClick={() => void handleAnalyzeMeal()}
+                  data-testid="analyze-meal-btn"
                   className="w-full py-3.5 rounded-xl accent-btn text-sm flex items-center justify-center gap-2 disabled:opacity-40"
                 >
                   {aiLoading ? (
                     <>
                       <Loader2 className="w-4 h-4 animate-spin" />
                       Analizando con {aiSettings.primaryModel}...
+                    </>
+                  ) : isListening ? (
+                    <>
+                      <Send className="w-4 h-4" />
+                      Enviar dictado y analizar
                     </>
                   ) : (
                     <>

@@ -432,7 +432,8 @@ export async function analyzeMealWithGemini(params: {
     '2. Incluye aceites de cocción, aderezos o salsas visibles o razonablemente presentes en la preparación como ingrediente separado cuando aplique.',
     '3. Verifica coherencia matemática: calorías ≈ (proteína*4 + carbos*4 + grasas*9).',
     '4. Si el usuario dio gramos, cantidades o ingredientes específicos en texto, prioriza esos datos exactos sobre la estimación visual.',
-    '5. Responde ÚNICAMENTE con el JSON estructurado solicitado.',
+    '5. El texto del usuario puede provenir de dictado por voz continuo en español colombiano; interpreta con alta precisión cantidades habladas (ej. "dos huevos", "ciento ochenta gramos", "media taza", "un scoop") y posibles errores fonéticos menores del micrófono.',
+    '6. Responde ÚNICAMENTE con el JSON estructurado solicitado.',
   ].join('\n');
 
   const inputParts: Array<Record<string, unknown>> = [];

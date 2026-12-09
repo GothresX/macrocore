@@ -20,7 +20,7 @@ const STORAGE_KEY = 'macrocore_state_v2';
 const IDB_NAME = 'macrocore_state_db';
 const IDB_STORE = 'state';
 
-export const APP_VERSION = 'v1.2.0';
+export const APP_VERSION = 'v1.3.0';
 
 export const DEFAULT_AI_SETTINGS: AiSettings = {
   apiKey: '',
