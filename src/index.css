@@ -1,0 +1,105 @@
+@import "tailwindcss";
+
+:root {
+  --bg-oled: #000000;
+  --surface-1: #09090b;
+  --surface-2: #111115;
+  --surface-3: #18181e;
+  --border-subtle: #1e1e24;
+  --border-strong: #2c2c35;
+  --accent: #22d3ee;
+  --accent-rgb: 34, 211, 238;
+  --accent-soft: rgba(34, 211, 238, 0.14);
+  --accent-border: rgba(34, 211, 238, 0.34);
+  --accent-glow: rgba(34, 211, 238, 0.24);
+  --accent-fg: #000000;
+  --macro-protein: #38bdf8;
+  --macro-carbs: #fbbf24;
+  --macro-fat: #fb7185;
+}
+
+html,
+body,
+#root {
+  background-color: #000000;
+  color: #f4f4f5;
+  min-height: 100%;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, sans-serif;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.oled-card {
+  background-color: var(--surface-1);
+  border: 1px solid var(--border-subtle);
+  border-radius: 1rem;
+}
+
+.oled-card-elevated {
+  background-color: var(--surface-2);
+  border: 1px solid var(--border-subtle);
+  border-radius: 1rem;
+}
+
+.accent-btn {
+  background-color: var(--accent);
+  color: var(--accent-fg);
+  font-weight: 600;
+  transition: transform 0.12s ease, opacity 0.15s ease, box-shadow 0.15s ease;
+}
+
+.accent-btn:hover {
+  opacity: 0.92;
+}
+
+.accent-btn:active {
+  transform: scale(0.98);
+}
+
+.accent-pill {
+  background-color: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  color: var(--accent);
+}
+
+/* Clean OLED scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: #000000;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #23232b;
+  border-radius: 9999px;
+}
+
+/* Safe area padding for mobile PWA */
+.pb-safe {
+  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 5.5rem);
+}
+
+.bottom-nav-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* Custom range slider for OLED precision feel */
+input[type='range'] {
+  accent-color: var(--accent);
+}
+
+/* Hide number input arrows for cleaner scientific inputs */
+input[type='number']::-webkit-outer-spin-button,
+input[type='number']::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+input[type='number'] {
+  -moz-appearance: textfield;
+}

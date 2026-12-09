@@ -1,0 +1,18 @@
+{
+  "name": "MacroCore — Nutrición Metabólica",
+  "short_name": "MacroCore",
+  "description": "Seguimiento nutricional y TDEE adaptativo 100% local con IA visual.",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#000000",
+  "theme_color": "#000000",
+  "orientation": "portrait",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
