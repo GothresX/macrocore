@@ -24,6 +24,7 @@ import {
   AiUsageLogEntry,
   AppState,
   GeminiModelId,
+  MascotSettings,
   ProgressPhoto,
   ThemeSettings,
 } from '../types';
@@ -37,6 +38,8 @@ interface SettingsViewProps {
   photos: ProgressPhoto[];
   onUpdateTheme: (theme: ThemeSettings) => void;
   onUpdateAiSettings: (ai: AiSettings) => void;
+  onUpdateMascot: (updater: (prev: MascotSettings) => MascotSettings) => void;
+  onOpenKuramaHabitat: () => void;
   onRecordAiUsage: (usage: Omit<AiUsageLogEntry, 'id' | 'timestamp' | 'date'>) => void;
   onEditPlan: () => void;
   onImportBackup: (rawText: string) => void;
@@ -61,6 +64,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   photos,
   onUpdateTheme,
   onUpdateAiSettings,
+  onUpdateMascot,
+  onOpenKuramaHabitat,
   onRecordAiUsage,
   onEditPlan,
   onImportBackup,
@@ -246,6 +251,85 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             className="w-4 h-4 accent-[var(--accent)]"
           />
         </label>
+      </div>
+
+      {/* ==================== 1.5. KURAMA MASCOT CONTROLS ==================== */}
+      <div className="oled-card p-4 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-xl bg-black border border-zinc-800 p-0.5 overflow-hidden shrink-0">
+              <img
+                src="./kurama/idle.png"
+                alt={state.mascot.name}
+                className="w-full h-full object-contain"
+              />
+            </div>
+            <div>
+              <h2 className="text-sm font-semibold text-zinc-100">
+                Mascota · {state.mascot.name}
+              </h2>
+              <p className="text-[11px] text-zinc-500">
+                Sincronizada con tus macros y Hybrid Coach
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => onUpdateMascot((m) => ({ ...m, enabled: !m.enabled }))}
+            className="px-3 py-1.5 rounded-lg text-[11px] font-semibold border transition-colors"
+            style={
+              state.mascot.enabled
+                ? {
+                    backgroundColor: 'var(--accent-soft)',
+                    borderColor: 'var(--accent-border)',
+                    color: 'var(--accent)',
+                  }
+                : { backgroundColor: '#000000', borderColor: '#27272A', color: '#71717A' }
+            }
+          >
+            {state.mascot.enabled ? 'Activa' : 'Oculta'}
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2">
+          <div>
+            <label className="text-[10px] text-zinc-500 block mb-1">Nombre</label>
+            <input
+              type="text"
+              maxLength={18}
+              value={state.mascot.name}
+              onChange={(e) =>
+                onUpdateMascot((m) => ({ ...m, name: e.target.value || 'Kurama' }))
+              }
+              className="w-full bg-black border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-zinc-100 focus:outline-none focus:border-[var(--accent)]"
+            />
+          </div>
+          <div className="flex flex-col justify-end">
+            <button
+              type="button"
+              onClick={() => onUpdateMascot((m) => ({ ...m, haptics: !m.haptics }))}
+              className="w-full py-1.5 px-2.5 rounded-lg bg-black border border-zinc-800 text-xs text-zinc-300 flex items-center justify-between"
+            >
+              <span>Vibración</span>
+              <span
+                className="font-mono text-[10px]"
+                style={{ color: state.mascot.haptics ? 'var(--accent)' : '#71717A' }}
+              >
+                {state.mascot.haptics ? 'ON' : 'OFF'}
+              </span>
+            </button>
+          </div>
+        </div>
+
+        {state.mascot.enabled && (
+          <button
+            type="button"
+            onClick={onOpenKuramaHabitat}
+            className="w-full py-2 rounded-xl bg-black border border-zinc-800 hover:border-[var(--accent)] text-xs text-zinc-200 font-medium transition-colors"
+          >
+            Abrir ficha, accesorios y gags de {state.mascot.name}
+          </button>
+        )}
       </div>
 
       {/* ==================== 2. GEMINI AI (CLEAN + COLLAPSIBLE ADVANCED) ==================== */}

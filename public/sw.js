@@ -1,5 +1,16 @@
-const CACHE_NAME = 'macrocore-v4';
-const STATIC_ASSETS = ['./', './index.html', './manifest.webmanifest', './icon.svg'];
+const CACHE_NAME = 'macrocore-v5';
+const STATIC_ASSETS = [
+  './',
+  './index.html',
+  './manifest.webmanifest',
+  './icon.svg',
+  './kurama/idle.png',
+  './kurama/happy.png',
+  './kurama/sleep.png',
+  './kurama/startled.png',
+  './kurama/eating.png',
+  './kurama/cool.png',
+];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

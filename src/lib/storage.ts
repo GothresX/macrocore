@@ -3,6 +3,7 @@ import {
   AppState,
   FoodItem,
   LoggedFoodEntry,
+  MascotSettings,
   ProgressPhoto,
   TapeMeasurement,
   UserProfile,
@@ -20,7 +21,17 @@ const STORAGE_KEY = 'macrocore_state_v2';
 const IDB_NAME = 'macrocore_state_db';
 const IDB_STORE = 'state';
 
-export const APP_VERSION = 'v1.3.0';
+export const APP_VERSION = 'v1.4.0';
+
+export const DEFAULT_MASCOT_SETTINGS: MascotSettings = {
+  enabled: true,
+  name: 'Kurama',
+  haptics: true,
+  sleeping: false,
+  xp: 45,
+  petsCount: 0,
+  activeAccessories: ['aura'],
+};
 
 export const DEFAULT_AI_SETTINGS: AiSettings = {
   apiKey: '',
@@ -251,6 +262,7 @@ export function createSergioInitialState(): AppState {
     aiSettings: { ...DEFAULT_AI_SETTINGS },
     aiUsage: [],
     theme: { ...DEFAULT_THEME },
+    mascot: { ...DEFAULT_MASCOT_SETTINGS },
   };
 }
 
@@ -308,6 +320,13 @@ function normalizeAndMigrateState(parsed: Partial<AppState> & { version?: number
     targets,
     aiSettings,
     theme: { ...DEFAULT_THEME, ...(parsed.theme || {}) },
+    mascot: {
+      ...DEFAULT_MASCOT_SETTINGS,
+      ...(parsed.mascot || {}),
+      activeAccessories: Array.isArray(parsed.mascot?.activeAccessories)
+        ? parsed.mascot.activeAccessories
+        : DEFAULT_MASCOT_SETTINGS.activeAccessories,
+    },
     foodLibrary:
       Array.isArray(parsed.foodLibrary) && parsed.foodLibrary.length > 0
         ? parsed.foodLibrary

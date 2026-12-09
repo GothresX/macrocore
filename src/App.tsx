@@ -8,6 +8,7 @@ import {
   FoodItem,
   LoggedFoodEntry,
   MacroTargets,
+  MascotSettings,
   MealType,
   ProgressPhoto,
   TapeMeasurement,
@@ -44,6 +45,8 @@ import { LoggerInitialTab, TodayView } from './components/TodayView';
 import { FoodLoggerModal } from './components/FoodLoggerModal';
 import { ProgressHubView } from './components/ProgressHubView';
 import { SettingsView } from './components/SettingsView';
+import { KuramaEventSignal, KuramaMascot } from './components/KuramaMascot';
+import { computeKuramaVitals } from './lib/kuramaBrain';
 
 type MainTab = 'today' | 'progress' | 'settings';
 
@@ -57,8 +60,18 @@ export function App() {
   const [loggerOpen, setLoggerOpen] = useState(false);
   const [loggerTab, setLoggerTab] = useState<LoggerInitialTab>('ai_photo');
   const [loggerMeal, setLoggerMeal] = useState<MealType>('lunch');
+  const [hybridTick, setHybridTick] = useState(0);
+  const [kuramaEvent, setKuramaEvent] = useState<KuramaEventSignal | null>(null);
+  const [kuramaHabitatOpen, setKuramaHabitatOpen] = useState(false);
 
   const [toast, setToast] = useState<string | null>(null);
+
+  const emitKuramaEvent = (
+    type: KuramaEventSignal['type'],
+    extra?: { mealName?: string; weightKg?: number }
+  ) => {
+    setKuramaEvent({ id: Date.now() + Math.random(), type, ...extra });
+  };
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -115,7 +128,62 @@ export function App() {
     return isCheckInDue(state.profile, state.checkIns, analysis.hasEnoughData);
   }, [state.profile, state.targets, state.weights, state.entries, state.checkIns, today]);
 
-  const hybridContext = useMemo(() => readHybridTodayContext(selectedDate), [selectedDate]);
+  // Live-refresh Hybrid Coach sync when returning from Hybrid Coach or another tab
+  useEffect(() => {
+    const bump = () => setHybridTick((t) => t + 1);
+    const onVis = () => {
+      if (document.visibilityState === 'visible') bump();
+    };
+    window.addEventListener('focus', bump);
+    window.addEventListener('storage', bump);
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      window.removeEventListener('focus', bump);
+      window.removeEventListener('storage', bump);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, []);
+
+  const hybridContext = useMemo(
+    () => readHybridTodayContext(selectedDate),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [selectedDate, hybridTick]
+  );
+
+  const todayHybridContext = useMemo(
+    () => readHybridTodayContext(today),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [today, hybridTick]
+  );
+
+  const kuramaVitals = useMemo(() => {
+    if (!state.profile || !state.targets) return null;
+    return computeKuramaVitals({
+      mascot: state.mascot,
+      profile: state.profile,
+      targets: state.targets,
+      entries: state.entries,
+      weights: state.weights,
+      waterByDate: state.waterByDate,
+      hybridContext: todayHybridContext,
+      today,
+    });
+  }, [state.mascot, state.profile, state.targets, state.entries, state.weights, state.waterByDate, todayHybridContext, today]);
+
+  // Automatically celebrate Hybrid Coach workout completion once per day without opening Hybrid Coach
+  useEffect(() => {
+    if (!state.mascot.enabled || !todayHybridContext.completedToday) return;
+    if (state.mascot.lastHybridCelebrateDate === today) return;
+    setState((prev) => ({
+      ...prev,
+      mascot: {
+        ...prev.mascot,
+        xp: prev.mascot.xp + 35,
+        lastHybridCelebrateDate: today,
+      },
+    }));
+    emitKuramaEvent('hybrid_workout');
+  }, [state.mascot.enabled, state.mascot.lastHybridCelebrateDate, todayHybridContext.completedToday, today]);
 
   const pinnedFoods = useMemo(
     () => state.foodLibrary.filter((f) => f.pinned),
@@ -189,7 +257,37 @@ export function App() {
       id: `entry-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`,
       createdAt: nowIso,
     }));
-    setState((prev) => ({ ...prev, entries: [...prev.entries, ...created] }));
+    setState((prev) => {
+      const nextEntries = [...prev.entries, ...created];
+      const todayProtein = nextEntries
+        .filter((e) => e.date === today)
+        .reduce((s, e) => s + e.proteinG, 0);
+      const hitProteinNow =
+        Boolean(prev.targets && todayProtein >= prev.targets.proteinG) &&
+        prev.mascot.lastProteinCelebrateDate !== today;
+
+      return {
+        ...prev,
+        entries: nextEntries,
+        mascot: {
+          ...prev.mascot,
+          xp: prev.mascot.xp + 15 + (hitProteinNow ? 40 : 0),
+          lastProteinCelebrateDate: hitProteinNow
+            ? today
+            : prev.mascot.lastProteinCelebrateDate,
+        },
+      };
+    });
+
+    const todayProteinAfter =
+      state.entries.filter((e) => e.date === today).reduce((s, e) => s + e.proteinG, 0) +
+      created.filter((e) => e.date === today).reduce((s, e) => s + e.proteinG, 0);
+    const justHitProtein =
+      Boolean(state.targets && todayProteinAfter >= state.targets.proteinG) &&
+      state.mascot.lastProteinCelebrateDate !== today;
+    emitKuramaEvent(justHitProtein ? 'protein_goal' : 'meal_logged', {
+      mealName: created[0]?.name,
+    });
     const totalKcal = Math.round(created.reduce((s, e) => s + e.calories, 0));
     showToast(`+${totalKcal} kcal registradas`);
   };
@@ -366,8 +464,10 @@ export function App() {
         ...prev,
         weights: nextWeights,
         profile: prev.profile ? { ...prev.profile, currentWeightKg: latest.weightKg } : null,
+        mascot: { ...prev.mascot, xp: prev.mascot.xp + 10 },
       };
     });
+    emitKuramaEvent('weight_logged', { weightKg: entry.weightKg });
     showToast(`Peso registrado: ${entry.weightKg.toFixed(1)} kg`);
   };
 
@@ -443,7 +543,15 @@ export function App() {
         ...prev.waterByDate,
         [selectedDate]: Math.max(0, (prev.waterByDate[selectedDate] ?? 0) + deltaMl),
       },
+      mascot: deltaMl > 0 ? { ...prev.mascot, xp: prev.mascot.xp + 5 } : prev.mascot,
     }));
+    if (deltaMl > 0) {
+      emitKuramaEvent('water_logged');
+    }
+  };
+
+  const handleUpdateMascot = (updater: (prev: MascotSettings) => MascotSettings) => {
+    setState((prev) => ({ ...prev, mascot: updater(prev.mascot) }));
   };
 
   const handleUpdateTheme = (theme: ThemeSettings) => {
@@ -575,6 +683,8 @@ export function App() {
             photos={photos}
             onUpdateTheme={handleUpdateTheme}
             onUpdateAiSettings={handleUpdateAiSettings}
+            onUpdateMascot={handleUpdateMascot}
+            onOpenKuramaHabitat={() => setKuramaHabitatOpen(true)}
             onRecordAiUsage={handleRecordAiUsage}
             onEditPlan={() => setEditingPlan(true)}
             onImportBackup={handleImportBackup}
@@ -652,6 +762,19 @@ export function App() {
         onRecordAiUsage={handleRecordAiUsage}
         onOpenSettings={() => setActiveTab('settings')}
       />
+
+      {/* Omnipotent White Kurama 3D Pixar Virtual Pet */}
+      {kuramaVitals && (
+        <KuramaMascot
+          settings={state.mascot}
+          vitals={kuramaVitals}
+          isModalOpen={loggerOpen}
+          externalHabitatOpen={kuramaHabitatOpen}
+          onCloseExternalHabitat={() => setKuramaHabitatOpen(false)}
+          eventSignal={kuramaEvent}
+          onUpdateSettings={handleUpdateMascot}
+        />
+      )}
 
       {/* Minimal OLED Toast */}
       {toast && (

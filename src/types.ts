@@ -160,6 +160,20 @@ export interface ThemeSettings {
   monochromeMacros: boolean;
 }
 
+export type MascotAccessoryId = 'aura' | 'headband' | 'cool_idle' | 'crown';
+
+export interface MascotSettings {
+  enabled: boolean;
+  name: string;
+  haptics: boolean;
+  sleeping: boolean;
+  xp: number;
+  petsCount: number;
+  activeAccessories: MascotAccessoryId[];
+  lastHybridCelebrateDate?: string;
+  lastProteinCelebrateDate?: string;
+}
+
 export interface AppState {
   version: 3;
   onboardingComplete: boolean;
@@ -174,6 +188,7 @@ export interface AppState {
   aiSettings: AiSettings;
   aiUsage: AiUsageLogEntry[];
   theme: ThemeSettings;
+  mascot: MascotSettings;
 }
 
 export interface AiPlateIngredient {
