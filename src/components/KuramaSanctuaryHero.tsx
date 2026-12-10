@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Camera,
   Dumbbell,
   Flame,
   Lock,
@@ -43,6 +44,7 @@ interface KuramaSanctuaryHeroProps {
   waterMl: number;
   waterGoalMl: number;
   onAddWater: (deltaMl: number) => void;
+  onOpenCamera: () => void;
   externalExpandOpen: boolean;
   onCloseExternalExpand: () => void;
   eventSignal: KuramaEventSignal | null;
@@ -122,6 +124,7 @@ export const KuramaSanctuaryHero: React.FC<KuramaSanctuaryHeroProps> = ({
   waterMl,
   waterGoalMl,
   onAddWater,
+  onOpenCamera,
   externalExpandOpen,
   onCloseExternalExpand,
   eventSignal,
@@ -809,9 +812,18 @@ export const KuramaSanctuaryHero: React.FC<KuramaSanctuaryHeroProps> = ({
                 </span>
               </div>
             </div>
-            <div className="mt-1.5 text-[10px] font-mono tabular-nums text-zinc-400">
-              <span className="text-zinc-200 font-semibold">{kcalConsumed}</span> / {targets.calories} kcal
+            <div className="mt-1 text-[10px] font-mono tabular-nums text-zinc-400">
+              <span className="text-zinc-200 font-semibold">{kcalConsumed}</span> / {targets.calories}
             </div>
+            <button
+              type="button"
+              onClick={onOpenCamera}
+              className="mt-1.5 px-3 py-1 rounded-full accent-btn text-[11px] flex items-center gap-1.5 shadow-md"
+              aria-label="Abrir cámara para registrar comida"
+            >
+              <Camera className="w-3.5 h-3.5" />
+              <span>Registrar</span>
+            </button>
           </div>
 
           {/* Right: Interactive Kitsune Sanctuary Stage */}

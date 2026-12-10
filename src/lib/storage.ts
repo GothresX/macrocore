@@ -21,7 +21,7 @@ const STORAGE_KEY = 'macrocore_state_v2';
 const IDB_NAME = 'macrocore_state_db';
 const IDB_STORE = 'state';
 
-export const APP_VERSION = 'v1.6.0';
+export const APP_VERSION = 'v1.7.0';
 
 export const DEFAULT_MASCOT_SETTINGS: MascotSettings = {
   enabled: true,

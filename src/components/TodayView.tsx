@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  Barcode,
+  Camera,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -8,6 +8,7 @@ import {
   Droplets,
   Dumbbell,
   ExternalLink,
+  FileScan,
   Pencil,
   Pin,
   Plus,
@@ -25,7 +26,7 @@ import { HYBRID_COACH_URL, HybridTodayContext } from '../lib/hybridSync';
 import { KuramaVitals } from '../lib/kuramaBrain';
 import { KuramaEventSignal, KuramaSanctuaryHero } from './KuramaSanctuaryHero';
 
-export type LoggerInitialTab = 'ai_photo' | 'barcode' | 'label_ocr' | 'manual';
+export type LoggerInitialTab = 'ai_photo' | 'label_ocr' | 'manual';
 
 interface TodayViewProps {
   selectedDate: string;
@@ -259,6 +260,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
           waterMl={waterMl}
           waterGoalMl={profile.waterGoalMl}
           onAddWater={onAddWater}
+          onOpenCamera={() => onOpenLogger('ai_photo', getDefaultMealForNow())}
           externalExpandOpen={kuramaExpandOpen}
           onCloseExternalExpand={onCloseKuramaExpand}
           eventSignal={kuramaEvent}
@@ -267,31 +269,42 @@ export const TodayView: React.FC<TodayViewProps> = ({
       ) : (
       <div className="oled-card p-5 space-y-5">
         <div className="flex items-center gap-5">
-          {/* Calorie Ring */}
-          <div className="relative w-32 h-32 shrink-0 flex items-center justify-center">
-            <svg className="w-full h-full -rotate-90" viewBox="0 0 132 132">
-              <circle cx="66" cy="66" r={radius} fill="none" stroke="#18181F" strokeWidth="9" />
-              <circle
-                cx="66"
-                cy="66"
-                r={radius}
-                fill="none"
-                stroke="var(--accent)"
-                strokeWidth="9"
-                strokeLinecap="round"
-                strokeDasharray={circumference}
-                strokeDashoffset={strokeOffset}
-                style={{ transition: 'stroke-dashoffset 0.35s ease' }}
-              />
-            </svg>
-            <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
-              <span className="text-2xl font-bold font-mono tabular-nums tracking-tight text-zinc-50">
-                {Math.abs(kcalRemaining)}
-              </span>
-              <span className="text-[10px] uppercase tracking-wider text-zinc-400">
-                {kcalRemaining >= 0 ? 'Restantes' : 'Sobre meta'}
-              </span>
+          {/* Calorie Ring + Direct Camera Shortcut */}
+          <div className="flex flex-col items-center shrink-0">
+            <div className="relative w-32 h-32 flex items-center justify-center">
+              <svg className="w-full h-full -rotate-90" viewBox="0 0 132 132">
+                <circle cx="66" cy="66" r={radius} fill="none" stroke="#18181F" strokeWidth="9" />
+                <circle
+                  cx="66"
+                  cy="66"
+                  r={radius}
+                  fill="none"
+                  stroke="var(--accent)"
+                  strokeWidth="9"
+                  strokeLinecap="round"
+                  strokeDasharray={circumference}
+                  strokeDashoffset={strokeOffset}
+                  style={{ transition: 'stroke-dashoffset 0.35s ease' }}
+                />
+              </svg>
+              <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
+                <span className="text-2xl font-bold font-mono tabular-nums tracking-tight text-zinc-50">
+                  {Math.abs(kcalRemaining)}
+                </span>
+                <span className="text-[10px] uppercase tracking-wider text-zinc-400">
+                  {kcalRemaining >= 0 ? 'Restantes' : 'Sobre meta'}
+                </span>
+              </div>
             </div>
+            <button
+              type="button"
+              onClick={() => onOpenLogger('ai_photo', getDefaultMealForNow())}
+              className="mt-2 px-3.5 py-1.5 rounded-full accent-btn text-xs flex items-center gap-1.5 shadow-md"
+              aria-label="Abrir cámara para registrar comida"
+            >
+              <Camera className="w-3.5 h-3.5" />
+              <span>Registrar</span>
+            </button>
           </div>
 
           <div className="flex-1 space-y-3">
@@ -390,14 +403,14 @@ export const TodayView: React.FC<TodayViewProps> = ({
       </div>
       )}
 
-      {/* Minimalist Quick Secondary Actions (Camera hero is centered in bottom nav) */}
+      {/* Minimalist Quick Secondary Actions */}
       <div className="grid grid-cols-2 gap-2">
         <button
-          onClick={() => onOpenLogger('barcode', getDefaultMealForNow())}
+          onClick={() => onOpenLogger('label_ocr', getDefaultMealForNow())}
           className="py-2.5 px-3 rounded-xl oled-card hover:border-zinc-700 flex items-center justify-center gap-2 text-xs text-zinc-200"
         >
-          <Barcode className="w-4 h-4" style={{ color: 'var(--accent)' }} />
-          <span>Código / Etiqueta</span>
+          <FileScan className="w-4 h-4" style={{ color: 'var(--accent)' }} />
+          <span>Leer Etiqueta</span>
         </button>
         <button
           onClick={() => onOpenLogger('manual', getDefaultMealForNow())}

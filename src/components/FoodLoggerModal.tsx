@@ -1,22 +1,18 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Html5Qrcode } from 'html5-qrcode';
 import {
   AlertCircle,
-  Barcode,
   Camera,
   Check,
   FileScan,
   ImagePlus,
   Loader2,
-  Mic,
-  MicOff,
   Pin,
   Plus,
   Search,
   Send,
   Sparkles,
-  Square,
   Trash2,
+  Wand2,
   X,
 } from 'lucide-react';
 import {
@@ -35,8 +31,12 @@ import {
   analyzeNutritionLabelWithGemini,
   compressImageToBase64,
   CompressedImage,
+  refineMealWithGemini,
+  refineNutritionLabelWithGemini,
 } from '../lib/gemini';
-import { lookupBarcode, searchOpenFoodFactsByText } from '../lib/openFoodFacts';
+import { searchOpenFoodFactsByText } from '../lib/openFoodFacts';
+import { useLiveVoiceDictation } from '../hooks/useLiveVoiceDictation';
+import { VoiceTextComposer } from './VoiceTextComposer';
 import { LoggerInitialTab } from './TodayView';
 
 interface FoodLoggerModalProps {
@@ -76,62 +76,6 @@ const QUICK_EXTRAS: Array<{
   { label: '+1 huevo entero', grams: 55, kcal: 78, p: 6.5, c: 0.6, f: 5.3 },
 ];
 
-interface SpeechRecognitionAlt {
-  transcript: string;
-  confidence?: number;
-}
-
-interface SpeechRecognitionResultItem {
-  isFinal: boolean;
-  length: number;
-  [index: number]: SpeechRecognitionAlt;
-}
-
-interface SpeechRecognitionEventLike {
-  resultIndex?: number;
-  results: {
-    length: number;
-    [index: number]: SpeechRecognitionResultItem;
-  };
-}
-
-interface SpeechRecognitionErrorEventLike {
-  error?: string;
-}
-
-interface SpeechRecognitionInstance {
-  lang: string;
-  continuous: boolean;
-  interimResults: boolean;
-  maxAlternatives: number;
-  onresult: ((event: SpeechRecognitionEventLike) => void) | null;
-  onerror: ((event: SpeechRecognitionErrorEventLike) => void) | null;
-  onend: (() => void) | null;
-  start: () => void;
-  stop: () => void;
-  abort?: () => void;
-}
-
-function mergeTranscript(base: string, addition: string): string {
-  const a = base.trim();
-  const b = addition.trim();
-  if (!a) return b;
-  if (!b) return a;
-  // Deduplicate boundary word echo that Android Chrome emits on continuous restarts
-  const aWords = a.split(/\s+/);
-  const bWords = b.split(/\s+/);
-  const maxOverlap = Math.min(4, aWords.length, bWords.length);
-  for (let k = maxOverlap; k >= 1; k--) {
-    const tail = aWords.slice(-k).join(' ').toLowerCase();
-    const head = bWords.slice(0, k).join(' ').toLowerCase();
-    if (tail === head) {
-      const rest = bWords.slice(k).join(' ');
-      return rest ? `${a} ${rest}` : a;
-    }
-  }
-  return `${a} ${b}`;
-}
-
 export const FoodLoggerModal: React.FC<FoodLoggerModalProps> = ({
   isOpen,
   initialTab,
@@ -151,49 +95,30 @@ export const FoodLoggerModal: React.FC<FoodLoggerModalProps> = ({
   const [tab, setTab] = useState<LoggerInitialTab>(initialTab);
   const [mealType, setMealType] = useState<MealType>(initialMealType);
 
-  // Tab 1: AI Photo / Voice
+  // Tab 1: AI Photo / Voice + Post-Analysis AI Refinement
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const galleryInputRef = useRef<HTMLInputElement>(null);
-  const liveTranscriptRef = useRef<HTMLDivElement>(null);
-  const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
-  const keepListeningRef = useRef(false);
-  const committedTextRef = useRef('');
-  const sessionFinalRef = useRef('');
-  const sessionInterimRef = useRef('');
-  const restartTimerRef = useRef<number | null>(null);
-  const consecutiveNetErrsRef = useRef(0);
   const [mealPhoto, setMealPhoto] = useState<CompressedImage | null>(null);
-  const [userNote, setUserNote] = useState('');
-  const [interimTranscript, setInterimTranscript] = useState('');
-  const [isListening, setIsListening] = useState(false);
   const [aiLoading, setAiLoading] = useState(false);
+  const [mealRefining, setMealRefining] = useState(false);
+  const [mealRefinedBanner, setMealRefinedBanner] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
   const [mealAnalysis, setMealAnalysis] = useState<AiMealAnalysis | null>(null);
   const [plateIngredients, setPlateIngredients] = useState<AiPlateIngredient[]>([]);
   const [saveDishToLib, setSaveDishToLib] = useState(false);
 
-  // Tab 2: Barcode
-  const scannerRef = useRef<Html5Qrcode | null>(null);
-  const [scannerActive, setScannerActive] = useState(false);
-  const [manualBarcode, setManualBarcode] = useState('');
-  const [barcodeLoading, setBarcodeLoading] = useState(false);
-  const [barcodeNotFoundCode, setBarcodeNotFoundCode] = useState<string | null>(null);
-  const [barcodeError, setBarcodeError] = useState<string | null>(null);
-  const [scannedFood, setScannedFood] = useState<Omit<FoodItem, 'id' | 'useCount' | 'lastUsedAt'> | null>(null);
-  const [scannedSource, setScannedSource] = useState<'local' | 'openfoodfacts' | null>(null);
-  const [scannedServings, setScannedServings] = useState<number>(1);
-
-  // Tab 3: Label OCR
+  // Tab 2: Label OCR + Post-Analysis AI Refinement
   const labelCameraRef = useRef<HTMLInputElement>(null);
   const labelGalleryRef = useRef<HTMLInputElement>(null);
   const [labelPhoto, setLabelPhoto] = useState<CompressedImage | null>(null);
-  const [labelBarcodeHint, setLabelBarcodeHint] = useState('');
   const [labelLoading, setLabelLoading] = useState(false);
+  const [labelRefining, setLabelRefining] = useState(false);
+  const [labelRefinedBanner, setLabelRefinedBanner] = useState(false);
   const [labelError, setLabelError] = useState<string | null>(null);
   const [labelResult, setLabelResult] = useState<AiLabelAnalysis | null>(null);
   const [labelServings, setLabelServings] = useState(1);
 
-  // Tab 4: Search / Library / Manual
+  // Tab 3: Search / Library / Manual
   const [searchQuery, setSearchQuery] = useState('');
   const [onlineResults, setOnlineResults] = useState<Array<Omit<FoodItem, 'id' | 'useCount' | 'lastUsedAt'>>>([]);
   const [onlineSearching, setOnlineSearching] = useState(false);
@@ -208,107 +133,41 @@ export const FoodLoggerModal: React.FC<FoodLoggerModalProps> = ({
   const [mSaveLib, setMSaveLib] = useState(true);
   const [mPin, setMPin] = useState(false);
 
-  const stopVoiceAndFlush = (clearText = false): string => {
-    keepListeningRef.current = false;
-    if (restartTimerRef.current !== null) {
-      window.clearTimeout(restartTimerRef.current);
-      restartTimerRef.current = null;
-    }
-    const fullText = clearText
-      ? ''
-      : mergeTranscript(
-          mergeTranscript(committedTextRef.current, sessionFinalRef.current),
-          sessionInterimRef.current
-        );
-    committedTextRef.current = fullText;
-    sessionFinalRef.current = '';
-    sessionInterimRef.current = '';
-    consecutiveNetErrsRef.current = 0;
-    if (recognitionRef.current) {
-      try {
-        recognitionRef.current.onresult = null;
-        recognitionRef.current.onerror = null;
-        recognitionRef.current.onend = null;
-        recognitionRef.current.stop();
-      } catch {
-        // Ignore stop race
-      }
-      recognitionRef.current = null;
-    }
-    setIsListening(false);
-    setInterimTranscript('');
-    setUserNote(fullText);
-    return fullText;
-  };
+  // 3 cleanly-scoped Gemini-style continuous live voice dictation hooks
+  const initialMealVoice = useLiveVoiceDictation(
+    isOpen && tab === 'ai_photo' && !mealAnalysis,
+    (msg) => setAiError(msg)
+  );
+  const refineMealVoice = useLiveVoiceDictation(
+    isOpen && tab === 'ai_photo' && Boolean(mealAnalysis),
+    (msg) => setAiError(msg)
+  );
+  const refineLabelVoice = useLiveVoiceDictation(
+    isOpen && tab === 'label_ocr' && Boolean(labelResult),
+    (msg) => setLabelError(msg)
+  );
 
   useEffect(() => {
     if (isOpen) {
       setTab(initialTab);
       setMealType(initialMealType);
     } else {
-      // Reset transient capture/analysis/voice state cleanly when modal closes
-      stopVoiceAndFlush(true);
+      initialMealVoice.stopAndFlush(true);
+      refineMealVoice.stopAndFlush(true);
+      refineLabelVoice.stopAndFlush(true);
       setMealPhoto(null);
-      setUserNote('');
       setAiError(null);
       setMealAnalysis(null);
       setPlateIngredients([]);
+      setMealRefinedBanner(false);
       setSaveDishToLib(false);
-      setBarcodeError(null);
-      setBarcodeNotFoundCode(null);
-      setScannedFood(null);
       setLabelPhoto(null);
       setLabelError(null);
       setLabelResult(null);
-      setLabelBarcodeHint('');
+      setLabelRefinedBanner(false);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, initialTab, initialMealType]);
-
-  // Stop voice dictation when leaving Foto IA tab or unmounting
-  useEffect(() => {
-    if (!isOpen || tab !== 'ai_photo') {
-      if (keepListeningRef.current || recognitionRef.current) {
-        stopVoiceAndFlush(false);
-      }
-    }
-    return () => {
-      if (keepListeningRef.current || recognitionRef.current) {
-        stopVoiceAndFlush(false);
-      }
-    };
-  }, [isOpen, tab]);
-
-  // Keep live dictation transcript auto-scrolled to latest words
-  useEffect(() => {
-    if (isListening && liveTranscriptRef.current) {
-      liveTranscriptRef.current.scrollTop = liveTranscriptRef.current.scrollHeight;
-    }
-  }, [isListening, userNote, interimTranscript]);
-
-  // Clean up camera scanner on tab change or close
-  const stopScanner = async () => {
-    if (scannerRef.current) {
-      try {
-        if (scannerRef.current.isScanning) {
-          await scannerRef.current.stop();
-        }
-        scannerRef.current.clear();
-      } catch {
-        // Ignore cleanup errors
-      }
-      scannerRef.current = null;
-    }
-    setScannerActive(false);
-  };
-
-  useEffect(() => {
-    if (!isOpen || tab !== 'barcode') {
-      void stopScanner();
-    }
-    return () => {
-      void stopScanner();
-    };
-  }, [isOpen, tab]);
 
   const filteredLibrary = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -321,197 +180,35 @@ export const FoodLoggerModal: React.FC<FoodLoggerModalProps> = ({
     return sorted.filter(
       (f) =>
         f.name.toLowerCase().includes(q) ||
-        (f.brand && f.brand.toLowerCase().includes(q)) ||
-        (f.barcode && f.barcode.includes(q))
+        (f.brand && f.brand.toLowerCase().includes(q))
     );
   }, [foodLibrary, searchQuery]);
 
   if (!isOpen) return null;
 
-  // --- Tab 1 Handlers (AI Meal Photo / Voice) ---
+  // --- Tab 1 Handlers (AI Meal Photo / Voice + Refinement) ---
   const handleSelectMealPhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     setAiError(null);
+    setMealRefinedBanner(false);
     try {
       const compressed = await compressImageToBase64(file, aiSettings.imageMaxDim);
       setMealPhoto(compressed);
       setMealAnalysis(null);
+      setPlateIngredients([]);
     } catch (err) {
       setAiError(err instanceof Error ? err.message : 'Error procesando la imagen.');
     }
     e.target.value = '';
   };
 
-  const startRecognitionInstance = () => {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const SpeechRec = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-    if (!SpeechRec) {
-      keepListeningRef.current = false;
-      setIsListening(false);
-      setAiError('Tu navegador no soporta dictado por voz. Escribe el detalle manualmente.');
-      return;
-    }
-
-    const recognition: SpeechRecognitionInstance = new SpeechRec();
-    recognition.lang = 'es-CO';
-    recognition.continuous = true;
-    recognition.interimResults = true;
-    recognition.maxAlternatives = 1;
-
-    sessionFinalRef.current = '';
-    sessionInterimRef.current = '';
-    recognitionRef.current = recognition;
-
-    recognition.onresult = (event: SpeechRecognitionEventLike) => {
-      consecutiveNetErrsRef.current = 0;
-      let finalText = '';
-      let interimText = '';
-      for (let i = 0; i < event.results.length; i++) {
-        const res = event.results[i];
-        const chunk = (res?.[0]?.transcript || '').trim();
-        if (!chunk) continue;
-        if (res.isFinal) {
-          finalText = mergeTranscript(finalText, chunk);
-        } else {
-          interimText = mergeTranscript(interimText, chunk);
-        }
-      }
-      sessionFinalRef.current = finalText;
-      sessionInterimRef.current = interimText;
-      const mergedCommitted = mergeTranscript(committedTextRef.current, finalText);
-      setUserNote(mergedCommitted);
-      setInterimTranscript(interimText);
-    };
-
-    recognition.onerror = (event: SpeechRecognitionErrorEventLike) => {
-      const code = event?.error || '';
-      // Silence/pauses emit no-speech on Chrome/Android: ignore so onend restarts seamlessly
-      if (code === 'no-speech' || code === 'aborted') {
-        return;
-      }
-      if (code === 'not-allowed' || code === 'service-not-allowed') {
-        keepListeningRef.current = false;
-        setIsListening(false);
-        setAiError('Permiso de micrófono bloqueado. Habilita el micrófono en tu navegador para dictar.');
-        return;
-      }
-      if (code === 'audio-capture') {
-        keepListeningRef.current = false;
-        setIsListening(false);
-        setAiError('No se detectó un micrófono activo en este dispositivo.');
-        return;
-      }
-      if (code === 'network') {
-        consecutiveNetErrsRef.current += 1;
-        if (consecutiveNetErrsRef.current >= 3) {
-          keepListeningRef.current = false;
-          setIsListening(false);
-          setAiError('Error de red en el dictado por voz. Verifica tu conexión e intenta de nuevo.');
-        }
-      }
-    };
-
-    recognition.onend = () => {
-      recognitionRef.current = null;
-      // Flush finalized + any trailing unfinalized words so Android Chrome pauses never drop words
-      const flushedSession = mergeTranscript(sessionFinalRef.current, sessionInterimRef.current);
-      if (flushedSession) {
-        committedTextRef.current = mergeTranscript(committedTextRef.current, flushedSession);
-        setUserNote(committedTextRef.current);
-      }
-      sessionFinalRef.current = '';
-      sessionInterimRef.current = '';
-      setInterimTranscript('');
-
-      if (keepListeningRef.current) {
-        const delayMs = consecutiveNetErrsRef.current > 0 ? 450 : 120;
-        restartTimerRef.current = window.setTimeout(() => {
-          restartTimerRef.current = null;
-          if (keepListeningRef.current) {
-            startRecognitionInstance();
-          }
-        }, delayMs);
-      } else {
-        setIsListening(false);
-      }
-    };
-
-    try {
-      recognition.start();
-    } catch {
-      // Retry once if previous session was still releasing audio focus
-      if (keepListeningRef.current) {
-        restartTimerRef.current = window.setTimeout(() => {
-          restartTimerRef.current = null;
-          if (keepListeningRef.current) startRecognitionInstance();
-        }, 260);
-      }
-    }
-  };
-
-  const toggleVoiceInput = () => {
-    if (isListening) {
-      stopVoiceAndFlush(false);
-      return;
-    }
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const SpeechRec = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-    if (!SpeechRec) {
-      setAiError('Tu navegador no soporta dictado por voz. Escribe el detalle manualmente.');
-      return;
-    }
+  const handleAnalyzeMeal = async (forceModel?: GeminiModelId) => {
+    const activeNote = initialMealVoice.isListening
+      ? initialMealVoice.stopAndFlush(false)
+      : initialMealVoice.text;
     setAiError(null);
-    committedTextRef.current = userNote.trim();
-    sessionFinalRef.current = '';
-    sessionInterimRef.current = '';
-    consecutiveNetErrsRef.current = 0;
-    keepListeningRef.current = true;
-    setIsListening(true);
-    setInterimTranscript('');
-    startRecognitionInstance();
-  };
-
-  const clearVoiceNote = () => {
-    committedTextRef.current = '';
-    sessionFinalRef.current = '';
-    sessionInterimRef.current = '';
-    setUserNote('');
-    setInterimTranscript('');
-    // If actively dictating, recycle SpeechRecognition so prior event.results don't replay
-    if (keepListeningRef.current) {
-      if (restartTimerRef.current !== null) {
-        window.clearTimeout(restartTimerRef.current);
-        restartTimerRef.current = null;
-      }
-      if (recognitionRef.current) {
-        try {
-          recognitionRef.current.onresult = null;
-          recognitionRef.current.onerror = null;
-          recognitionRef.current.onend = null;
-          recognitionRef.current.stop();
-        } catch {
-          // Ignore stop race
-        }
-        recognitionRef.current = null;
-      }
-      restartTimerRef.current = window.setTimeout(() => {
-        restartTimerRef.current = null;
-        if (keepListeningRef.current) startRecognitionInstance();
-      }, 150);
-    }
-  };
-
-  const combinedLiveNote = mergeTranscript(userNote, interimTranscript);
-
-  const handleAnalyzeMeal = async (forceModel?: GeminiModelId, overrideNote?: string) => {
-    const activeNote =
-      overrideNote !== undefined
-        ? overrideNote
-        : isListening
-          ? stopVoiceAndFlush(false)
-          : userNote;
-    setAiError(null);
+    setMealRefinedBanner(false);
     setAiLoading(true);
     try {
       const result = await analyzeMealWithGemini({
@@ -525,6 +222,7 @@ export const FoodLoggerModal: React.FC<FoodLoggerModalProps> = ({
       });
       setMealAnalysis(result);
       setPlateIngredients(result.ingredients);
+      refineMealVoice.stopAndFlush(true);
       onRecordAiUsage({
         model: result.modelUsed,
         action: mealPhoto ? 'photo_meal' : 'text_meal',
@@ -537,6 +235,47 @@ export const FoodLoggerModal: React.FC<FoodLoggerModalProps> = ({
       setAiError(err instanceof Error ? err.message : 'No se pudo analizar la comida.');
     } finally {
       setAiLoading(false);
+    }
+  };
+
+  const handleRefineMeal = async () => {
+    if (!mealAnalysis) return;
+    const correction = refineMealVoice.isListening
+      ? refineMealVoice.stopAndFlush(false)
+      : refineMealVoice.text;
+    if (!correction.trim()) return;
+
+    setAiError(null);
+    setMealRefinedBanner(false);
+    setMealRefining(true);
+    try {
+      const updated = await refineMealWithGemini({
+        settings: aiSettings,
+        usageTodayCount,
+        monthSpentUsd,
+        currentDishTitle: mealAnalysis.dishTitle,
+        currentIngredients: plateIngredients,
+        correctionText: correction,
+        imageBase64: mealPhoto?.base64,
+        mimeType: mealPhoto?.mimeType,
+      });
+      setMealAnalysis(updated);
+      setPlateIngredients(updated.ingredients);
+      refineMealVoice.stopAndFlush(true);
+      setMealRefinedBanner(true);
+      window.setTimeout(() => setMealRefinedBanner(false), 3200);
+      onRecordAiUsage({
+        model: updated.modelUsed,
+        action: mealPhoto ? 'photo_meal' : 'text_meal',
+        inputTokens: updated.inputTokens,
+        outputTokens: updated.outputTokens,
+        thoughtTokens: updated.thoughtTokens,
+        estimatedPaidUsd: updated.estimatedPaidUsd,
+      });
+    } catch (err) {
+      setAiError(err instanceof Error ? err.message : 'No se pudo aplicar la corrección.');
+    } finally {
+      setMealRefining(false);
     }
   };
 
@@ -625,98 +364,25 @@ export const FoodLoggerModal: React.FC<FoodLoggerModalProps> = ({
     }
 
     onAddEntries(entriesToAdd);
-    stopVoiceAndFlush(true);
+    initialMealVoice.stopAndFlush(true);
+    refineMealVoice.stopAndFlush(true);
     setMealPhoto(null);
-    setUserNote('');
     setMealAnalysis(null);
     setPlateIngredients([]);
     onClose();
   };
 
-  // --- Tab 2 Handlers (Barcode) ---
-  const performBarcodeLookup = async (code: string) => {
-    const clean = code.replace(/\D/g, '');
-    if (!clean) return;
-    setManualBarcode(clean);
-    setBarcodeLoading(true);
-    setBarcodeError(null);
-    setBarcodeNotFoundCode(null);
-    setScannedFood(null);
-    setScannedServings(1);
-
-    const res = await lookupBarcode(clean, foodLibrary);
-    setBarcodeLoading(false);
-    if (res.found && res.item) {
-      setScannedFood(res.item);
-      setScannedSource(res.source === 'local' ? 'local' : 'openfoodfacts');
-    } else {
-      setBarcodeNotFoundCode(clean);
-    }
-  };
-
-  const startCameraBarcodeScanner = async () => {
-    setBarcodeError(null);
-    setBarcodeNotFoundCode(null);
-    setScannedFood(null);
-    try {
-      setScannerActive(true);
-      // Wait for container to mount
-      await new Promise((r) => setTimeout(r, 80));
-      const qr = new Html5Qrcode('macrocore-barcode-reader');
-      scannerRef.current = qr;
-      await qr.start(
-        { facingMode: 'environment' },
-        { fps: 10, qrbox: { width: 250, height: 130 } },
-        (decodedText) => {
-          void stopScanner();
-          void performBarcodeLookup(decodedText);
-        },
-        () => {
-          // ignore per-frame miss
-        }
-      );
-    } catch {
-      setScannerActive(false);
-      setBarcodeError(
-        'No se pudo acceder a la cámara trasera. Asegúrate de conceder permiso de cámara (requiere HTTPS en móvil) o escribe el código manualmente.'
-      );
-    }
-  };
-
-  const handleConfirmBarcodeFood = () => {
-    if (!scannedFood) return;
-    onSaveToLibrary(scannedFood);
-    onAddEntries([
-      {
-        date: selectedDate,
-        mealType,
-        name: scannedFood.name,
-        brand: scannedFood.brand,
-        barcode: scannedFood.barcode,
-        servings: scannedServings,
-        servingSizeG: scannedFood.servingSizeG,
-        servingLabel: scannedFood.servingLabel,
-        calories: Math.round(scannedFood.calories * scannedServings),
-        proteinG: Number((scannedFood.proteinG * scannedServings).toFixed(1)),
-        carbsG: Number((scannedFood.carbsG * scannedServings).toFixed(1)),
-        fatG: Number((scannedFood.fatG * scannedServings).toFixed(1)),
-        fiberG: Number((scannedFood.fiberG * scannedServings).toFixed(1)),
-        source: scannedFood.source,
-      },
-    ]);
-    onClose();
-  };
-
-  // --- Tab 3 Handlers (Nutrition Label OCR) ---
+  // --- Tab 2 Handlers (Nutrition Label OCR + Refinement) ---
   const handleSelectLabelPhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     setLabelError(null);
     setLabelResult(null);
+    setLabelRefinedBanner(false);
+    refineLabelVoice.stopAndFlush(true);
     try {
       const compressed = await compressImageToBase64(file, aiSettings.imageMaxDim);
       setLabelPhoto(compressed);
-      // Auto-analyze immediately on capture for minimum friction
       setLabelLoading(true);
       const res = await analyzeNutritionLabelWithGemini({
         settings: aiSettings,
@@ -743,13 +409,50 @@ export const FoodLoggerModal: React.FC<FoodLoggerModalProps> = ({
     e.target.value = '';
   };
 
+  const handleRefineLabel = async () => {
+    if (!labelResult) return;
+    const correction = refineLabelVoice.isListening
+      ? refineLabelVoice.stopAndFlush(false)
+      : refineLabelVoice.text;
+    if (!correction.trim()) return;
+
+    setLabelError(null);
+    setLabelRefinedBanner(false);
+    setLabelRefining(true);
+    try {
+      const updated = await refineNutritionLabelWithGemini({
+        settings: aiSettings,
+        usageTodayCount,
+        monthSpentUsd,
+        currentLabel: labelResult,
+        correctionText: correction,
+        imageBase64: labelPhoto?.base64,
+        mimeType: labelPhoto?.mimeType,
+      });
+      setLabelResult(updated);
+      refineLabelVoice.stopAndFlush(true);
+      setLabelRefinedBanner(true);
+      window.setTimeout(() => setLabelRefinedBanner(false), 3200);
+      onRecordAiUsage({
+        model: updated.modelUsed,
+        action: 'nutrition_label',
+        inputTokens: updated.inputTokens,
+        outputTokens: updated.outputTokens,
+        thoughtTokens: updated.thoughtTokens,
+        estimatedPaidUsd: updated.estimatedPaidUsd,
+      });
+    } catch (err) {
+      setLabelError(err instanceof Error ? err.message : 'No se pudo corregir la etiqueta.');
+    } finally {
+      setLabelRefining(false);
+    }
+  };
+
   const handleConfirmLabel = () => {
     if (!labelResult) return;
-    const barcode = labelBarcodeHint.replace(/\D/g, '') || undefined;
     onSaveToLibrary({
       name: labelResult.productName,
       brand: labelResult.brand,
-      barcode,
       servingSizeG: labelResult.servingSizeG,
       servingLabel: labelResult.servingLabel,
       calories: labelResult.calories,
@@ -766,7 +469,6 @@ export const FoodLoggerModal: React.FC<FoodLoggerModalProps> = ({
         mealType,
         name: labelResult.productName,
         brand: labelResult.brand,
-        barcode,
         servings: labelServings,
         servingSizeG: labelResult.servingSizeG,
         servingLabel: labelResult.servingLabel,
@@ -780,13 +482,13 @@ export const FoodLoggerModal: React.FC<FoodLoggerModalProps> = ({
         notes: labelResult.notes,
       },
     ]);
+    refineLabelVoice.stopAndFlush(true);
     setLabelPhoto(null);
     setLabelResult(null);
-    setLabelBarcodeHint('');
     onClose();
   };
 
-  // --- Tab 4 Handlers (Library & Manual) ---
+  // --- Tab 3 Handlers (Library & Manual) ---
   const handleOnlineSearch = async () => {
     if (searchQuery.trim().length < 2) return;
     setOnlineSearching(true);
@@ -803,7 +505,6 @@ export const FoodLoggerModal: React.FC<FoodLoggerModalProps> = ({
         mealType,
         name: item.name,
         brand: item.brand,
-        barcode: item.barcode,
         servings: 1,
         servingSizeG: item.servingSizeG,
         servingLabel: item.servingLabel,
@@ -894,11 +595,10 @@ export const FoodLoggerModal: React.FC<FoodLoggerModalProps> = ({
           </div>
         </div>
 
-        {/* 4-Layer Mode Tabs */}
-        <div className="grid grid-cols-4 gap-1 p-2 border-b border-zinc-900 bg-[#050507]">
+        {/* Clean 3-Layer Mode Tabs (Foto IA, Etiqueta, Buscar — sin código de barras) */}
+        <div className="grid grid-cols-3 gap-1.5 p-2 border-b border-zinc-900 bg-[#050507]">
           {[
-            { id: 'ai_photo', label: 'Foto IA', icon: Camera },
-            { id: 'barcode', label: 'Código', icon: Barcode },
+            { id: 'ai_photo', label: 'Foto / Voz IA', icon: Camera },
             { id: 'label_ocr', label: 'Etiqueta', icon: FileScan },
             { id: 'manual', label: 'Buscar', icon: Search },
           ].map((t) => {
@@ -988,7 +688,7 @@ export const FoodLoggerModal: React.FC<FoodLoggerModalProps> = ({
                       Snap & Describe con Gemini IA
                     </div>
                     <p className="text-xs text-zinc-500 mt-1">
-                      Toma una foto a tu plato o descríbelo abajo por texto/voz. La IA lo desglosará en ingredientes editables.
+                      Toma una foto a tu plato o descríbelo abajo por texto/voz. Luego podrás corregir lo que entendió la IA hablando o escribiendo.
                     </p>
                   </div>
                   <div className="grid grid-cols-2 gap-2 pt-1">
@@ -1015,7 +715,7 @@ export const FoodLoggerModal: React.FC<FoodLoggerModalProps> = ({
                   <img
                     src={mealPhoto.previewDataUrl}
                     alt="Vista previa comida"
-                    className="w-full max-h-56 object-cover"
+                    className="w-full max-h-52 object-cover"
                   />
                   <div className="absolute bottom-2 left-2 px-2 py-0.5 rounded-md bg-black/80 text-[10px] font-mono text-zinc-300 border border-zinc-800">
                     Comprimida · {mealPhoto.sizeKb} KB
@@ -1025,128 +725,61 @@ export const FoodLoggerModal: React.FC<FoodLoggerModalProps> = ({
                       setMealPhoto(null);
                       setMealAnalysis(null);
                       setPlateIngredients([]);
+                      refineMealVoice.stopAndFlush(true);
                     }}
                     className="absolute top-2 right-2 w-8 h-8 rounded-full bg-black/80 text-zinc-200 flex items-center justify-center border border-zinc-700"
+                    aria-label="Quitar foto"
                   >
                     <X className="w-4 h-4" />
                   </button>
                 </div>
               )}
 
-              {/* Context Note + Gemini-style Live Streaming Voice Input */}
-              <div className="space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <label className="text-xs text-zinc-400">
-                    {isListening
-                      ? 'Dictado continuo en vivo (es-CO)'
-                      : 'Contexto opcional (o dicta por voz)'}
-                  </label>
-                  <div className="flex items-center gap-1.5">
-                    {(userNote.trim() || interimTranscript.trim()) && (
-                      <button
-                        type="button"
-                        onClick={clearVoiceNote}
-                        className="text-[11px] px-2 py-1 rounded-lg border border-zinc-800 bg-[#09090B] text-zinc-400 hover:text-zinc-200 transition-colors"
-                      >
-                        Limpiar
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={toggleVoiceInput}
-                      data-testid="voice-dictate-btn"
-                      className="text-[11px] font-medium flex items-center gap-1.5 px-2.5 py-1 rounded-lg border transition-colors"
-                      style={
-                        isListening
-                          ? {
-                              backgroundColor: 'var(--accent-soft)',
-                              borderColor: 'var(--accent)',
-                              color: 'var(--accent)',
-                            }
-                          : { backgroundColor: '#09090B', borderColor: '#27272A', color: '#E4E4E7' }
-                      }
-                    >
-                      {isListening ? (
-                        <>
-                          <Square className="w-2.5 h-2.5 fill-current" />
-                          Pausar
-                        </>
-                      ) : (
-                        <>
-                          <Mic className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
-                          Dictar voz
-                        </>
-                      )}
-                    </button>
-                  </div>
-                </div>
-
-                {isListening ? (
-                  <div
-                    className="rounded-xl border bg-[#09090B] overflow-hidden transition-all"
-                    style={{
-                      borderColor: 'var(--accent)',
-                      boxShadow: '0 0 0 1px var(--accent-soft), 0 0 18px -6px var(--accent-glow)',
-                    }}
-                  >
-                    <div className="px-3 py-2 border-b border-zinc-900 bg-black/60 flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span className="voice-wave" aria-hidden="true">
-                          <span />
-                          <span />
-                          <span />
-                        </span>
-                        <span className="text-[11px] font-medium truncate" style={{ color: 'var(--accent)' }}>
-                          Escuchando… no se detiene hasta enviar
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={toggleVoiceInput}
-                        className="text-[10px] text-zinc-400 hover:text-zinc-200 flex items-center gap-1 shrink-0"
-                        aria-label="Detener micrófono"
-                      >
-                        <MicOff className="w-3 h-3" />
-                        Editar
-                      </button>
-                    </div>
-                    <div
-                      ref={liveTranscriptRef}
-                      data-testid="voice-live-transcript"
-                      className="px-3.5 py-3 min-h-[84px] max-h-[168px] overflow-y-auto text-[13px] leading-relaxed"
-                    >
-                      {!userNote && !interimTranscript ? (
-                        <span className="text-zinc-500">
-                          Habla natural: &ldquo;Me comí 180 gramos de pechuga a la plancha, una taza de arroz blanco y medio aguacate&rdquo;
-                          <span className="voice-caret" aria-hidden="true" />
-                        </span>
-                      ) : (
-                        <>
-                          {userNote && <span className="text-zinc-100">{userNote}</span>}
-                          {userNote && interimTranscript && ' '}
-                          {interimTranscript && (
-                            <span className="italic" style={{ color: 'var(--accent)' }}>
-                              {interimTranscript}
-                            </span>
-                          )}
-                          <span className="voice-caret" aria-hidden="true" />
-                        </>
-                      )}
-                    </div>
-                  </div>
-                ) : (
-                  <textarea
-                    rows={3}
-                    value={userNote}
-                    onChange={(e) => {
-                      setUserNote(e.target.value);
-                      committedTextRef.current = e.target.value;
-                    }}
+              {/* Pre-Analysis Context Input (hidden once mealAnalysis is active so correction box takes over cleanly) */}
+              {!mealAnalysis && (
+                <>
+                  <VoiceTextComposer
+                    label="Contexto opcional (o registra solo con texto/voz)"
                     placeholder='Ej. "180g pechuga a la plancha con 1 cda de aceite de oliva, 1 taza de arroz y medio aguacate"'
-                    className="w-full bg-[#09090B] border border-zinc-800 rounded-xl px-3 py-2.5 text-xs text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-[var(--accent)] leading-relaxed"
+                    livePlaceholder='Habla natural: "Me comí 180 gramos de pechuga a la plancha, una taza de arroz blanco y medio aguacate"'
+                    rows={3}
+                    text={initialMealVoice.text}
+                    interim={initialMealVoice.interim}
+                    isListening={initialMealVoice.isListening}
+                    onChangeText={initialMealVoice.setText}
+                    onToggleVoice={() => {
+                      setAiError(null);
+                      initialMealVoice.toggle();
+                    }}
+                    onClear={initialMealVoice.clear}
                   />
-                )}
-              </div>
+
+                  <button
+                    type="button"
+                    disabled={aiLoading || (!mealPhoto && !initialMealVoice.combinedText.trim())}
+                    onClick={() => void handleAnalyzeMeal()}
+                    data-testid="analyze-meal-btn"
+                    className="w-full py-3.5 rounded-xl accent-btn text-sm flex items-center justify-center gap-2 disabled:opacity-40"
+                  >
+                    {aiLoading ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        Analizando con {aiSettings.primaryModel}...
+                      </>
+                    ) : initialMealVoice.isListening ? (
+                      <>
+                        <Send className="w-4 h-4" />
+                        Enviar dictado y analizar
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles className="w-4 h-4" />
+                        Analizar plato con IA
+                      </>
+                    )}
+                  </button>
+                </>
+              )}
 
               {aiError && (
                 <div className="p-3 rounded-xl bg-rose-950/30 border border-rose-500/30 text-xs text-rose-300">
@@ -1154,34 +787,7 @@ export const FoodLoggerModal: React.FC<FoodLoggerModalProps> = ({
                 </div>
               )}
 
-              {(!mealAnalysis || isListening) && (
-                <button
-                  type="button"
-                  disabled={aiLoading || (!mealPhoto && !combinedLiveNote.trim())}
-                  onClick={() => void handleAnalyzeMeal()}
-                  data-testid="analyze-meal-btn"
-                  className="w-full py-3.5 rounded-xl accent-btn text-sm flex items-center justify-center gap-2 disabled:opacity-40"
-                >
-                  {aiLoading ? (
-                    <>
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                      Analizando con {aiSettings.primaryModel}...
-                    </>
-                  ) : isListening ? (
-                    <>
-                      <Send className="w-4 h-4" />
-                      Enviar dictado y analizar
-                    </>
-                  ) : (
-                    <>
-                      <Sparkles className="w-4 h-4" />
-                      Analizar plato con IA
-                    </>
-                  )}
-                </button>
-              )}
-
-              {/* Transparent MacroFactor-style Plate View */}
+              {/* Transparent MacroFactor-style Plate View + Post-Analysis Voice/Text AI Correction */}
               {mealAnalysis && (
                 <div className="space-y-3 pt-1">
                   <div className="oled-card p-4 space-y-3">
@@ -1198,6 +804,13 @@ export const FoodLoggerModal: React.FC<FoodLoggerModalProps> = ({
                         {mealAnalysis.modelUsed}
                       </span>
                     </div>
+
+                    {mealRefinedBanner && (
+                      <div className="text-[11px] text-emerald-300 bg-emerald-500/10 border border-emerald-500/30 rounded-lg px-2.5 py-1.5 flex items-center gap-1.5">
+                        <Check className="w-3.5 h-3.5 shrink-0" />
+                        Plato actualizado con tu corrección.
+                      </div>
+                    )}
 
                     {mealAnalysis.cautionNote && (
                       <div className="text-[11px] text-amber-300/90 bg-amber-500/10 border border-amber-500/20 rounded-lg px-2.5 py-2">
@@ -1304,6 +917,54 @@ export const FoodLoggerModal: React.FC<FoodLoggerModalProps> = ({
                       ))}
                     </div>
 
+                    {/* POST-ANALYSIS CONVERSATIONAL REFINEMENT BY TEXT OR LIVE VOICE */}
+                    <div className="pt-3 border-t border-zinc-900 space-y-2">
+                      <VoiceTextComposer
+                        label="Corregir lo que entendió la IA (texto o voz)"
+                        placeholder='Ej. "no es pollo, es lomo de cerdo 220g; quita el aguacate y suma 1 cda de aceite"'
+                        livePlaceholder='Dicta tu corrección: "eran 250 gramos de carne, cambia el arroz por dos arepas y quita la salsa"'
+                        rows={2}
+                        compact
+                        text={refineMealVoice.text}
+                        interim={refineMealVoice.interim}
+                        isListening={refineMealVoice.isListening}
+                        onChangeText={refineMealVoice.setText}
+                        onToggleVoice={() => {
+                          setAiError(null);
+                          refineMealVoice.toggle();
+                        }}
+                        onClear={refineMealVoice.clear}
+                      />
+                      <button
+                        type="button"
+                        disabled={mealRefining || !refineMealVoice.combinedText.trim()}
+                        onClick={() => void handleRefineMeal()}
+                        className="w-full py-2.5 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors disabled:opacity-40"
+                        style={{
+                          backgroundColor: 'var(--accent-soft)',
+                          borderColor: 'var(--accent-border)',
+                          color: 'var(--accent)',
+                        }}
+                      >
+                        {mealRefining ? (
+                          <>
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            Ajustando plato con IA...
+                          </>
+                        ) : refineMealVoice.isListening ? (
+                          <>
+                            <Send className="w-3.5 h-3.5" />
+                            Enviar corrección por voz
+                          </>
+                        ) : (
+                          <>
+                            <Wand2 className="w-3.5 h-3.5" />
+                            Aplicar corrección con IA
+                          </>
+                        )}
+                      </button>
+                    </div>
+
                     {/* Token & Cost Transparency */}
                     <div className="flex items-center justify-between text-[10px] font-mono text-zinc-500 pt-2 border-t border-zinc-900">
                       <span>
@@ -1331,7 +992,7 @@ export const FoodLoggerModal: React.FC<FoodLoggerModalProps> = ({
                     {mealAnalysis.modelUsed !== 'gemini-4-hydrogen' ? (
                       <button
                         type="button"
-                        disabled={aiLoading}
+                        disabled={aiLoading || mealRefining}
                         onClick={() => void handleAnalyzeMeal('gemini-4-hydrogen')}
                         className="px-3 py-3 rounded-xl border border-zinc-800 text-xs text-zinc-300 hover:border-zinc-600 disabled:opacity-40"
                       >
@@ -1346,7 +1007,7 @@ export const FoodLoggerModal: React.FC<FoodLoggerModalProps> = ({
                         }}
                         className="px-4 py-3 rounded-xl border border-zinc-800 text-xs text-zinc-300"
                       >
-                        Reanalizar
+                        Nuevo análisis
                       </button>
                     )}
                     <button
@@ -1363,179 +1024,7 @@ export const FoodLoggerModal: React.FC<FoodLoggerModalProps> = ({
             </div>
           )}
 
-          {/* ==================== TAB 2: BARCODE SCANNER ==================== */}
-          {tab === 'barcode' && (
-            <div className="space-y-4">
-              <div className="oled-card p-4 space-y-3">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <div className="text-sm font-medium text-zinc-100">Escáner de Código de Barras</div>
-                    <div className="text-[11px] text-zinc-500">
-                      0 tokens IA · Busca en tu BD local y Open Food Facts
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={scannerActive ? () => void stopScanner() : () => void startCameraBarcodeScanner()}
-                    className="px-3 py-1.5 rounded-xl text-xs font-semibold accent-btn"
-                  >
-                    {scannerActive ? 'Detener' : 'Abrir cámara'}
-                  </button>
-                </div>
-
-                {scannerActive && (
-                  <div
-                    id="macrocore-barcode-reader"
-                    className="w-full rounded-xl overflow-hidden border border-zinc-800 bg-black"
-                  />
-                )}
-
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    void performBarcodeLookup(manualBarcode);
-                  }}
-                  className="flex gap-2"
-                >
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    value={manualBarcode}
-                    onChange={(e) => setManualBarcode(e.target.value)}
-                    placeholder="O escribe el código EAN/UPC (ej. 7702001053803)"
-                    className="flex-1 bg-black border border-zinc-800 rounded-xl px-3 py-2 text-xs font-mono focus:outline-none focus:border-[var(--accent)]"
-                  />
-                  <button
-                    type="submit"
-                    disabled={barcodeLoading}
-                    className="px-3.5 py-2 rounded-xl border border-zinc-800 bg-zinc-950 text-xs font-medium text-zinc-200"
-                  >
-                    {barcodeLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Buscar'}
-                  </button>
-                </form>
-
-                {barcodeError && (
-                  <div className="p-2.5 rounded-xl bg-rose-950/30 border border-rose-500/30 text-xs text-rose-300">
-                    {barcodeError}
-                  </div>
-                )}
-              </div>
-
-              {barcodeNotFoundCode && (
-                <div className="oled-card p-4 space-y-3 border-amber-500/30">
-                  <div className="text-sm font-medium text-zinc-100">
-                    Código <span className="font-mono text-amber-300">{barcodeNotFoundCode}</span> no está en Open Food Facts
-                  </div>
-                  <p className="text-xs text-zinc-400">
-                    Es muy común con productos locales. Tómale una foto a su tabla nutricional y lo guardaremos automáticamente vinculado a este código de barras para siempre.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setLabelBarcodeHint(barcodeNotFoundCode);
-                      setTab('label_ocr');
-                    }}
-                    className="w-full py-3 rounded-xl accent-btn text-xs flex items-center justify-center gap-2"
-                  >
-                    <FileScan className="w-4 h-4" />
-                    Tomar foto a Tabla Nutricional (vincular código)
-                  </button>
-                </div>
-              )}
-
-              {scannedFood && (
-                <div className="oled-card p-4 space-y-4">
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <span className="text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full bg-zinc-900 text-zinc-400 border border-zinc-800">
-                        {scannedSource === 'local' ? 'Tu base local (instantáneo)' : 'Open Food Facts (gratis)'}
-                      </span>
-                      <h3 className="text-base font-semibold text-zinc-100 mt-1.5">
-                        {scannedFood.name}
-                      </h3>
-                      {scannedFood.brand && (
-                        <div className="text-xs text-zinc-400">{scannedFood.brand}</div>
-                      )}
-                      <div className="text-[11px] font-mono text-zinc-500 mt-0.5">
-                        Porción: {scannedFood.servingLabel}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-4 gap-2 bg-black border border-zinc-900 rounded-xl p-2.5 text-center">
-                    <div>
-                      <div className="text-[10px] text-zinc-500">Kcal</div>
-                      <div className="text-sm font-mono font-bold" style={{ color: 'var(--accent)' }}>
-                        {Math.round(scannedFood.calories * scannedServings)}
-                      </div>
-                    </div>
-                    <div>
-                      <div className="text-[10px] text-zinc-500">Prot</div>
-                      <div className="text-sm font-mono font-semibold" style={{ color: 'var(--macro-protein)' }}>
-                        {(scannedFood.proteinG * scannedServings).toFixed(1)}g
-                      </div>
-                    </div>
-                    <div>
-                      <div className="text-[10px] text-zinc-500">Carbs</div>
-                      <div className="text-sm font-mono font-semibold" style={{ color: 'var(--macro-carbs)' }}>
-                        {(scannedFood.carbsG * scannedServings).toFixed(1)}g
-                      </div>
-                    </div>
-                    <div>
-                      <div className="text-[10px] text-zinc-500">Grasa</div>
-                      <div className="text-sm font-mono font-semibold" style={{ color: 'var(--macro-fat)' }}>
-                        {(scannedFood.fatG * scannedServings).toFixed(1)}g
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs text-zinc-400">Porciones</span>
-                    <div className="flex items-center gap-1.5">
-                      {[0.5, 1, 1.5, 2].map((s) => (
-                        <button
-                          key={s}
-                          type="button"
-                          onClick={() => setScannedServings(s)}
-                          className="px-2.5 py-1 rounded-lg text-xs font-mono border"
-                          style={
-                            scannedServings === s
-                              ? {
-                                  backgroundColor: 'var(--accent-soft)',
-                                  borderColor: 'var(--accent)',
-                                  color: 'var(--accent)',
-                                }
-                              : { backgroundColor: '#000', borderColor: '#23232B', color: '#A1A1AA' }
-                          }
-                        >
-                          {s}×
-                        </button>
-                      ))}
-                      <input
-                        type="number"
-                        step="0.25"
-                        min="0.1"
-                        value={scannedServings}
-                        onChange={(e) => setScannedServings(Math.max(0.1, Number(e.target.value) || 1))}
-                        className="w-14 bg-black border border-zinc-800 rounded-lg px-2 py-1 text-xs font-mono text-center"
-                      />
-                    </div>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={handleConfirmBarcodeFood}
-                    className="w-full py-3 rounded-xl accent-btn text-sm flex items-center justify-center gap-2"
-                  >
-                    <Check className="w-4 h-4" />
-                    Registrar y guardar en mi base
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* ==================== TAB 3: NUTRITION LABEL OCR ==================== */}
+          {/* ==================== TAB 2: NUTRITION LABEL OCR + VOICE/TEXT REFINEMENT ==================== */}
           {tab === 'label_ocr' && (
             <div className="space-y-4">
               <input
@@ -1559,17 +1048,8 @@ export const FoodLoggerModal: React.FC<FoodLoggerModalProps> = ({
                   Escáner de Tabla Nutricional (OCR IA)
                 </div>
                 <p className="text-xs text-zinc-500">
-                  Ideal para productos locales que no aparecen por código de barras. Gemini extrae los valores exactos y los guarda en tu dispositivo.
+                  Toma una foto a cualquier etiqueta nutricional. Gemini extrae los valores exactos y luego puedes corregir cualquier dato por texto o voz.
                 </p>
-
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  value={labelBarcodeHint}
-                  onChange={(e) => setLabelBarcodeHint(e.target.value)}
-                  placeholder="Código de barras a vincular (opcional)"
-                  className="w-full bg-black border border-zinc-800 rounded-xl px-3 py-2 text-xs font-mono focus:outline-none focus:border-[var(--accent)]"
-                />
 
                 <div className="grid grid-cols-2 gap-2">
                   <button
@@ -1616,9 +1096,22 @@ export const FoodLoggerModal: React.FC<FoodLoggerModalProps> = ({
 
               {labelResult && (
                 <div className="oled-card p-4 space-y-3">
-                  <div className="text-xs uppercase tracking-wider text-zinc-500">
-                    Datos extraídos (verificables)
+                  <div className="flex items-center justify-between">
+                    <div className="text-xs uppercase tracking-wider text-zinc-500">
+                      Datos extraídos (editables)
+                    </div>
+                    <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-zinc-900 border border-zinc-800 text-zinc-400">
+                      {labelResult.modelUsed}
+                    </span>
                   </div>
+
+                  {labelRefinedBanner && (
+                    <div className="text-[11px] text-emerald-300 bg-emerald-500/10 border border-emerald-500/30 rounded-lg px-2.5 py-1.5 flex items-center gap-1.5">
+                      <Check className="w-3.5 h-3.5 shrink-0" />
+                      Etiqueta actualizada con tu corrección.
+                    </div>
+                  )}
+
                   <div className="space-y-2.5">
                     <input
                       type="text"
@@ -1707,20 +1200,68 @@ export const FoodLoggerModal: React.FC<FoodLoggerModalProps> = ({
                     )}
                   </div>
 
+                  {/* POST-OCR CONVERSATIONAL REFINEMENT BY TEXT OR LIVE VOICE */}
+                  <div className="pt-3 border-t border-zinc-900 space-y-2">
+                    <VoiceTextComposer
+                      label="Corregir datos de la etiqueta (texto o voz)"
+                      placeholder='Ej. "son 24g de proteína y 150 kcal por porción de 35g, y el producto es Yogur Griego"'
+                      livePlaceholder='Dicta tu corrección: "cambia el nombre a Proteína Whey, la porción es de 30 gramos con 24 de proteína"'
+                      rows={2}
+                      compact
+                      text={refineLabelVoice.text}
+                      interim={refineLabelVoice.interim}
+                      isListening={refineLabelVoice.isListening}
+                      onChangeText={refineLabelVoice.setText}
+                      onToggleVoice={() => {
+                        setLabelError(null);
+                        refineLabelVoice.toggle();
+                      }}
+                      onClear={refineLabelVoice.clear}
+                    />
+                    <button
+                      type="button"
+                      disabled={labelRefining || !refineLabelVoice.combinedText.trim()}
+                      onClick={() => void handleRefineLabel()}
+                      className="w-full py-2.5 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors disabled:opacity-40"
+                      style={{
+                        backgroundColor: 'var(--accent-soft)',
+                        borderColor: 'var(--accent-border)',
+                        color: 'var(--accent)',
+                      }}
+                    >
+                      {labelRefining ? (
+                        <>
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          Corrigiendo etiqueta con IA...
+                        </>
+                      ) : refineLabelVoice.isListening ? (
+                        <>
+                          <Send className="w-3.5 h-3.5" />
+                          Enviar corrección por voz
+                        </>
+                      ) : (
+                        <>
+                          <Wand2 className="w-3.5 h-3.5" />
+                          Aplicar corrección con IA
+                        </>
+                      )}
+                    </button>
+                  </div>
+
                   <button
                     type="button"
                     onClick={handleConfirmLabel}
                     className="w-full py-3 rounded-xl accent-btn text-sm flex items-center justify-center gap-2"
                   >
                     <Check className="w-4 h-4" />
-                    Guardar en BD local y registrar ({Math.round(labelResult.calories * labelServings)} kcal)
+                    Guardar en Mis Comidas y registrar ({Math.round(labelResult.calories * labelServings)} kcal)
                   </button>
                 </div>
               )}
             </div>
           )}
 
-          {/* ==================== TAB 4: LIBRARY / SEARCH / MANUAL ==================== */}
+          {/* ==================== TAB 3: LIBRARY / SEARCH / MANUAL ==================== */}
           {tab === 'manual' && (
             <div className="space-y-4">
               <div className="flex gap-2">
@@ -1907,7 +1448,7 @@ export const FoodLoggerModal: React.FC<FoodLoggerModalProps> = ({
                   <div className="oled-card divide-y divide-zinc-900">
                     {onlineResults.map((r, i) => (
                       <button
-                        key={`${r.barcode || r.name}-${i}`}
+                        key={`${r.name}-${i}`}
                         type="button"
                         onClick={() => handleQuickAddFoodItem(r)}
                         className="w-full text-left px-3.5 py-3 flex items-center justify-between gap-3 hover:bg-zinc-950"

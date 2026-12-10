@@ -528,6 +528,134 @@ export async function analyzeMealWithGemini(params: {
   };
 }
 
+export async function refineMealWithGemini(params: {
+  settings: AiSettings;
+  usageTodayCount: number;
+  monthSpentUsd: number;
+  currentDishTitle: string;
+  currentIngredients: AiPlateIngredient[];
+  correctionText: string;
+  imageBase64?: string;
+  mimeType?: string;
+}): Promise<AiMealAnalysis> {
+  enforceGuardrails(params.settings, params.usageTodayCount, params.monthSpentUsd);
+
+  const correction = params.correctionText.trim();
+  if (!correction) {
+    throw new Error('Escribe o dicta qué quieres corregir del plato.');
+  }
+
+  const systemInstruction = [
+    'Eres un nutricionista deportivo y científico experto en edición de platos (estilo MacroFactor) y gastronomía colombiana/internacional.',
+    'El usuario ya analizó una comida y ahora te pide CORREGIR o MODIFICAR lo que entendió la IA, ya sea por texto o dictado por voz continuo en español colombiano.',
+    'Reglas críticas:',
+    '1. Parte de la lista ACTUAL de ingredientes proporcionada y aplica ÚNICAMENTE los cambios pedidos por el usuario (corregir tipo de alimento, cambiar gramos/porciones, agregar o quitar ingredientes, ajustar aceites/salsas o método de cocción).',
+    '2. Mantén sin cambios innecesarios los demás ingredientes que el usuario no pidió modificar.',
+    '3. Verifica coherencia matemática: calorías ≈ (proteína*4 + carbos*4 + grasas*9).',
+    '4. Interpreta con alta precisión números hablados o ligeros errores fonéticos de dictado por voz.',
+    '5. Responde ÚNICAMENTE con el JSON estructurado completo actualizado.',
+  ].join('\n');
+
+  const currentSnapshot = JSON.stringify({
+    dish_title: params.currentDishTitle,
+    ingredients: params.currentIngredients.map((i) => ({
+      name: i.name,
+      estimated_grams: i.estimatedGrams,
+      calories: i.calories,
+      protein_g: i.proteinG,
+      carbs_g: i.carbsG,
+      fat_g: i.fatG,
+      fiber_g: i.fiberG,
+      notes: i.notes,
+    })),
+  });
+
+  const inputParts: Array<Record<string, unknown>> = [
+    {
+      type: 'text',
+      text: `Análisis actual del plato: ${currentSnapshot}\n\nCorrección solicitada por el usuario: "${correction}"\n\nDevuelve el plato actualizado aplicando esta corrección.`,
+    },
+  ];
+  if (params.imageBase64) {
+    inputParts.push({
+      type: 'image',
+      data: params.imageBase64,
+      mime_type: params.mimeType || 'image/jpeg',
+    });
+  }
+
+  const res = await runInteractionWithFastFallback(params.settings, (model) => ({
+    model,
+    system_instruction: systemInstruction,
+    input: inputParts,
+    store: false,
+    generation_config: {
+      thinking_level: getThinkingLevelForModel(model, params.settings.thinkingLevel),
+      temperature: 0.15,
+    },
+    response_format: {
+      type: 'text',
+      mime_type: 'application/json',
+      schema: MEAL_JSON_SCHEMA,
+    },
+  }));
+
+  const parsed = safeParseJson<{
+    dish_title: string;
+    overall_confidence: 'high' | 'medium' | 'low';
+    caution_note?: string;
+    ingredients: Array<{
+      name: string;
+      estimated_grams: number;
+      calories: number;
+      protein_g: number;
+      carbs_g: number;
+      fat_g: number;
+      fiber_g: number;
+      confidence: 'high' | 'medium' | 'low';
+      notes?: string;
+    }>;
+  }>(res.outputText);
+
+  const ingredients: AiPlateIngredient[] = (parsed.ingredients || []).map((ing, idx) => {
+    const grams = Math.max(1, Math.round(Number(ing.estimated_grams) || 100));
+    return {
+      id: `ing-${Date.now()}-${idx}`,
+      name: String(ing.name || 'Ingrediente').trim(),
+      estimatedGrams: grams,
+      baseGrams: grams,
+      calories: Math.max(0, Math.round(Number(ing.calories) || 0)),
+      proteinG: Math.max(0, Number((Number(ing.protein_g) || 0).toFixed(1))),
+      carbsG: Math.max(0, Number((Number(ing.carbs_g) || 0).toFixed(1))),
+      fatG: Math.max(0, Number((Number(ing.fat_g) || 0).toFixed(1))),
+      fiberG: Math.max(0, Number((Number(ing.fiber_g) || 0).toFixed(1))),
+      confidence: ing.confidence || 'high',
+      notes: ing.notes || undefined,
+    };
+  });
+
+  if (ingredients.length === 0) {
+    throw new Error('No quedaron ingredientes tras la corrección. Indica qué alimentos deseas conservar.');
+  }
+
+  return {
+    dishTitle: parsed.dish_title || params.currentDishTitle,
+    overallConfidence: parsed.overall_confidence || 'high',
+    cautionNote: parsed.caution_note || undefined,
+    ingredients,
+    modelUsed: res.modelUsed,
+    inputTokens: res.inputTokens,
+    outputTokens: res.outputTokens,
+    thoughtTokens: res.thoughtTokens,
+    estimatedPaidUsd: estimatePaidCostUsd(
+      res.modelUsed,
+      res.inputTokens,
+      res.outputTokens,
+      res.thoughtTokens
+    ),
+  };
+}
+
 export async function analyzeNutritionLabelWithGemini(params: {
   settings: AiSettings;
   usageTodayCount: number;
@@ -597,6 +725,114 @@ export async function analyzeNutritionLabelWithGemini(params: {
     fatG: Math.max(0, Number((Number(parsed.fat_g) || 0).toFixed(1))),
     fiberG: Math.max(0, Number((Number(parsed.fiber_g) || 0).toFixed(1))),
     confidence: parsed.confidence || 'medium',
+    notes: parsed.notes || undefined,
+    modelUsed: res.modelUsed,
+    inputTokens: res.inputTokens,
+    outputTokens: res.outputTokens,
+    thoughtTokens: res.thoughtTokens,
+    estimatedPaidUsd: estimatePaidCostUsd(
+      res.modelUsed,
+      res.inputTokens,
+      res.outputTokens,
+      res.thoughtTokens
+    ),
+  };
+}
+
+export async function refineNutritionLabelWithGemini(params: {
+  settings: AiSettings;
+  usageTodayCount: number;
+  monthSpentUsd: number;
+  currentLabel: AiLabelAnalysis;
+  correctionText: string;
+  imageBase64?: string;
+  mimeType?: string;
+}): Promise<AiLabelAnalysis> {
+  enforceGuardrails(params.settings, params.usageTodayCount, params.monthSpentUsd);
+
+  const correction = params.correctionText.trim();
+  if (!correction) {
+    throw new Error('Escribe o dicta qué dato de la etiqueta quieres corregir.');
+  }
+
+  const systemInstruction = [
+    'Eres un asistente OCR nutricional de máxima precisión.',
+    'El usuario ya escaneó una tabla nutricional y ahora te pide CORREGIR o AJUSTAR los datos extraídos, por texto o dictado de voz continuo en español colombiano.',
+    'Reglas críticas:',
+    '1. Parte de los datos ACTUALES de la etiqueta y aplica con exactitud las correcciones pedidas (nombre del producto, marca, tamaño de porción, calorías, proteína, carbos, grasas, fibra, o re-escalado proporcional a otra porción si lo solicita).',
+    '2. Conserva sin cambios los campos que el usuario no pidió modificar.',
+    '3. Interpreta con precisión números hablados o pequeños errores fonéticos del dictado por voz.',
+    '4. Responde ÚNICAMENTE con el JSON estructurado completo actualizado.',
+  ].join('\n');
+
+  const snapshot = JSON.stringify({
+    product_name: params.currentLabel.productName,
+    brand: params.currentLabel.brand,
+    serving_size_g: params.currentLabel.servingSizeG,
+    serving_label: params.currentLabel.servingLabel,
+    calories: params.currentLabel.calories,
+    protein_g: params.currentLabel.proteinG,
+    carbs_g: params.currentLabel.carbsG,
+    fat_g: params.currentLabel.fatG,
+    fiber_g: params.currentLabel.fiberG,
+    notes: params.currentLabel.notes,
+  });
+
+  const inputParts: Array<Record<string, unknown>> = [
+    {
+      type: 'text',
+      text: `Datos actuales de la etiqueta: ${snapshot}\n\nCorrección solicitada por el usuario: "${correction}"\n\nDevuelve los datos corregidos.`,
+    },
+  ];
+  if (params.imageBase64) {
+    inputParts.push({
+      type: 'image',
+      data: params.imageBase64,
+      mime_type: params.mimeType || 'image/jpeg',
+    });
+  }
+
+  const res = await runInteractionWithFastFallback(params.settings, (model) => ({
+    model,
+    system_instruction: systemInstruction,
+    input: inputParts,
+    store: false,
+    generation_config: {
+      thinking_level: getThinkingLevelForModel(model, params.settings.thinkingLevel),
+      temperature: 0.1,
+    },
+    response_format: {
+      type: 'text',
+      mime_type: 'application/json',
+      schema: LABEL_JSON_SCHEMA,
+    },
+  }));
+
+  const parsed = safeParseJson<{
+    product_name: string;
+    brand?: string;
+    serving_size_g: number;
+    serving_label: string;
+    calories: number;
+    protein_g: number;
+    carbs_g: number;
+    fat_g: number;
+    fiber_g: number;
+    confidence: 'high' | 'medium' | 'low';
+    notes?: string;
+  }>(res.outputText);
+
+  return {
+    productName: (parsed.product_name || params.currentLabel.productName).trim(),
+    brand: parsed.brand?.trim() || params.currentLabel.brand,
+    servingSizeG: Math.max(1, Math.round(Number(parsed.serving_size_g) || params.currentLabel.servingSizeG)),
+    servingLabel: (parsed.serving_label || params.currentLabel.servingLabel).trim(),
+    calories: Math.max(0, Math.round(Number(parsed.calories) ?? params.currentLabel.calories)),
+    proteinG: Math.max(0, Number((Number(parsed.protein_g) ?? params.currentLabel.proteinG).toFixed(1))),
+    carbsG: Math.max(0, Number((Number(parsed.carbs_g) ?? params.currentLabel.carbsG).toFixed(1))),
+    fatG: Math.max(0, Number((Number(parsed.fat_g) ?? params.currentLabel.fatG).toFixed(1))),
+    fiberG: Math.max(0, Number((Number(parsed.fiber_g) ?? params.currentLabel.fiberG).toFixed(1))),
+    confidence: parsed.confidence || 'high',
     notes: parsed.notes || undefined,
     modelUsed: res.modelUsed,
     inputTokens: res.inputTokens,
