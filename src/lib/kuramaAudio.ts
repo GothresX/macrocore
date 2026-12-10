@@ -18,7 +18,11 @@ export type KuramaSoundId =
   | 'dead'
   | 'water'
   | 'celebrate'
-  | 'drop';
+  | 'drop'
+  | 'lantern'
+  | 'yawn'
+  | 'peek'
+  | 'fetch';
 
 let sharedCtx: AudioContext | null = null;
 
@@ -234,6 +238,33 @@ export function playKuramaSound(id: KuramaSoundId, enabled: boolean): void {
     case 'drop':
       // Soft pillowy boop on landing
       playTone(ctx, { type: 'sine', freqStart: 280, freqEnd: 420, duration: 0.09, gainPeak: 0.1 });
+      break;
+
+    case 'lantern':
+      // Resonant warm Japanese shrine bell chime
+      playTone(ctx, { type: 'sine', freqStart: 1046.5, duration: 0.55, gainPeak: 0.11 });
+      playTone(ctx, { type: 'triangle', freqStart: 1567.98, startOffset: 0.02, duration: 0.42, gainPeak: 0.06 });
+      playTone(ctx, { type: 'sine', freqStart: 2093.0, startOffset: 0.04, duration: 0.3, gainPeak: 0.04 });
+      break;
+
+    case 'yawn':
+      // Cute soft sleepy stretch-yawn slide
+      playTone(ctx, { type: 'sine', freqStart: 420, freqEnd: 680, duration: 0.24, gainPeak: 0.08 });
+      playTone(ctx, { type: 'sine', freqStart: 680, freqEnd: 340, startOffset: 0.23, duration: 0.36, gainPeak: 0.07 });
+      break;
+
+    case 'peek':
+      // Cheeky sneaky hide-and-seek pop
+      playTone(ctx, { type: 'triangle', freqStart: 587.33, freqEnd: 880, duration: 0.09, gainPeak: 0.11 });
+      playTone(ctx, { type: 'sine', freqStart: 1174.66, startOffset: 0.08, duration: 0.12, gainPeak: 0.08 });
+      break;
+
+    case 'fetch':
+      // Bouncing chakra orb throw + playful catch chime
+      playTone(ctx, { type: 'sine', freqStart: 380, freqEnd: 740, duration: 0.11, gainPeak: 0.1 });
+      playTone(ctx, { type: 'sine', freqStart: 520, freqEnd: 920, startOffset: 0.28, duration: 0.1, gainPeak: 0.09 });
+      playTone(ctx, { type: 'triangle', freqStart: 880, startOffset: 0.62, duration: 0.14, gainPeak: 0.1 });
+      playTone(ctx, { type: 'sine', freqStart: 1318.5, startOffset: 0.72, duration: 0.24, gainPeak: 0.1 });
       break;
   }
 }

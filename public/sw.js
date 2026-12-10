@@ -1,4 +1,4 @@
-const CACHE_NAME = 'macrocore-v6';
+const CACHE_NAME = 'macrocore-v7';
 const STATIC_ASSETS = [
   './',
   './index.html',

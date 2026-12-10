@@ -19,9 +19,11 @@ import {
   Utensils,
   X,
 } from 'lucide-react';
-import { FoodItem, LoggedFoodEntry, MacroTargets, MealType, UserProfile, WeightEntry } from '../types';
+import { FoodItem, LoggedFoodEntry, MacroTargets, MascotSettings, MealType, UserProfile, WeightEntry } from '../types';
 import { addDays, formatFullDate, toDateKey } from '../lib/metabolism';
 import { HYBRID_COACH_URL, HybridTodayContext } from '../lib/hybridSync';
+import { KuramaVitals } from '../lib/kuramaBrain';
+import { KuramaEventSignal, KuramaSanctuaryHero } from './KuramaSanctuaryHero';
 
 export type LoggerInitialTab = 'ai_photo' | 'barcode' | 'label_ocr' | 'manual';
 
@@ -49,6 +51,12 @@ interface TodayViewProps {
   onAddWater: (deltaMl: number) => void;
   onQuickLogWeight: (weightKg: number) => void;
   onGoToCheckIn: () => void;
+  mascotSettings: MascotSettings;
+  kuramaVitals: KuramaVitals | null;
+  kuramaEvent: KuramaEventSignal | null;
+  kuramaExpandOpen: boolean;
+  onCloseKuramaExpand: () => void;
+  onUpdateMascot: (updater: (prev: MascotSettings) => MascotSettings) => void;
 }
 
 const MEAL_META: Array<{ id: MealType; label: string }> = [
@@ -90,6 +98,12 @@ export const TodayView: React.FC<TodayViewProps> = ({
   onAddWater,
   onQuickLogWeight,
   onGoToCheckIn,
+  mascotSettings,
+  kuramaVitals,
+  kuramaEvent,
+  kuramaExpandOpen,
+  onCloseKuramaExpand,
+  onUpdateMascot,
 }) => {
   const todayKey = toDateKey();
   const [quickWeight, setQuickWeight] = useState<string>(String(todayWeight?.weightKg ?? latestWeightKg));
@@ -233,7 +247,24 @@ export const TodayView: React.FC<TodayViewProps> = ({
         </button>
       )}
 
-      {/* Primary Energy & Macro Telemetry Card */}
+      {/* Primary Energy & Macro Telemetry Card — Unified with Kurama Kitsune Sanctuary when enabled */}
+      {mascotSettings.enabled && kuramaVitals ? (
+        <KuramaSanctuaryHero
+          settings={mascotSettings}
+          vitals={kuramaVitals}
+          targets={targets}
+          kcalConsumed={kcalConsumed}
+          kcalRemaining={kcalRemaining}
+          totals={totals}
+          waterMl={waterMl}
+          waterGoalMl={profile.waterGoalMl}
+          onAddWater={onAddWater}
+          externalExpandOpen={kuramaExpandOpen}
+          onCloseExternalExpand={onCloseKuramaExpand}
+          eventSignal={kuramaEvent}
+          onUpdateSettings={onUpdateMascot}
+        />
+      ) : (
       <div className="oled-card p-5 space-y-5">
         <div className="flex items-center gap-5">
           {/* Calorie Ring */}
@@ -357,6 +388,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
           </div>
         </div>
       </div>
+      )}
 
       {/* Minimalist Quick Secondary Actions (Camera hero is centered in bottom nav) */}
       <div className="grid grid-cols-2 gap-2">

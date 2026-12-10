@@ -15,12 +15,16 @@ export type KuramaGag =
   | 'idle'
   | 'pet'
   | 'eating'
+  | 'drinking'
   | 'sleep'
   | 'startled'
   | 'cool'
   | 'barbell'
   | 'pushups'
-  | 'upsidedown'
+  | 'torii_peek'
+  | 'firefly'
+  | 'stretch'
+  | 'fetch'
   | 'roll'
   | 'tailchase'
   | 'teleport'
@@ -202,7 +206,12 @@ export function buildContextualMessage(
     | 'pushups'
     | 'cool'
     | 'sleep'
-    | 'upsidedown'
+    | 'drinking'
+    | 'torii_peek'
+    | 'firefly'
+    | 'stretch'
+    | 'fetch'
+    | 'lantern'
     | 'roll'
     | 'tailchase'
     | 'teleport',
@@ -292,18 +301,37 @@ export function buildContextualMessage(
         : `Nivel ${vitals.level} · foco total en la meta.`;
 
     case 'sleep':
-      return 'Modo siesta… tócame para despertarme.';
+      return 'Siesta en el cojín… tócame para despertarme.';
 
-    case 'upsidedown':
-      return 'Vigilando tus macros desde arriba.';
+    case 'drinking':
+      return vitals.waterPct >= 100
+        ? `Agua al 100% (${(vitals.waterMl / 1000).toFixed(1)} L hoy).`
+        : `Refrescándome · llevas ${(vitals.waterMl / 1000).toFixed(1)} L hoy.`;
+
+    case 'torii_peek':
+      return 'Espiando tus macros desde el arco Torii.';
+
+    case 'firefly':
+      return 'Cazando chispas de chakra en el santuario.';
+
+    case 'stretch':
+      return vitals.hybridDone
+        ? 'Estirando tras la sesión de Hybrid Coach.'
+        : 'Estiramiento rápido · cuerpo listo para hoy.';
+
+    case 'fetch':
+      return '¡Atrapada! (+4 XP por jugar).';
+
+    case 'lantern':
+      return 'Linterna del santuario encendida.';
 
     case 'roll':
-      return 'Rondando por la pantalla.';
+      return 'Rodando en bolita por el santuario.';
 
     case 'tailchase':
-      return '9 colas activas.';
+      return '9 colas en órbita.';
 
     case 'teleport':
-      return 'Cambio rápido de posición.';
+      return 'Teletransporte ninja dentro del santuario.';
   }
 }

@@ -270,7 +270,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 Mascota · {state.mascot.name}
               </h2>
               <p className="text-[11px] text-zinc-500">
-                Sincronizada con tus macros y Hybrid Coach
+                Santuario Kitsune exclusivo en Hoy · conectado a Hybrid Coach
               </p>
             </div>
           </div>
@@ -346,7 +346,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             onClick={onOpenKuramaHabitat}
             className="w-full py-2 rounded-xl bg-black border border-zinc-800 hover:border-[var(--accent)] text-xs text-zinc-200 font-medium transition-colors"
           >
-            Abrir ficha, accesorios y gags de {state.mascot.name}
+            Abrir Santuario Kitsune y gags de {state.mascot.name}
           </button>
         )}
       </div>

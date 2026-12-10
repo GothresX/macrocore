@@ -45,7 +45,7 @@ import { LoggerInitialTab, TodayView } from './components/TodayView';
 import { FoodLoggerModal } from './components/FoodLoggerModal';
 import { ProgressHubView } from './components/ProgressHubView';
 import { SettingsView } from './components/SettingsView';
-import { KuramaEventSignal, KuramaMascot } from './components/KuramaMascot';
+import { KuramaEventSignal } from './components/KuramaSanctuaryHero';
 import { computeKuramaVitals } from './lib/kuramaBrain';
 
 type MainTab = 'today' | 'progress' | 'settings';
@@ -655,6 +655,12 @@ export function App() {
             onAddWater={handleAddWater}
             onQuickLogWeight={(w) => handleLogWeight({ date: selectedDate, weightKg: w })}
             onGoToCheckIn={() => setActiveTab('progress')}
+            mascotSettings={state.mascot}
+            kuramaVitals={kuramaVitals}
+            kuramaEvent={kuramaEvent}
+            kuramaExpandOpen={kuramaHabitatOpen}
+            onCloseKuramaExpand={() => setKuramaHabitatOpen(false)}
+            onUpdateMascot={handleUpdateMascot}
           />
         )}
 
@@ -684,7 +690,10 @@ export function App() {
             onUpdateTheme={handleUpdateTheme}
             onUpdateAiSettings={handleUpdateAiSettings}
             onUpdateMascot={handleUpdateMascot}
-            onOpenKuramaHabitat={() => setKuramaHabitatOpen(true)}
+            onOpenKuramaHabitat={() => {
+              setActiveTab('today');
+              setKuramaHabitatOpen(true);
+            }}
             onRecordAiUsage={handleRecordAiUsage}
             onEditPlan={() => setEditingPlan(true)}
             onImportBackup={handleImportBackup}
@@ -762,19 +771,6 @@ export function App() {
         onRecordAiUsage={handleRecordAiUsage}
         onOpenSettings={() => setActiveTab('settings')}
       />
-
-      {/* Omnipotent White Kurama 3D Pixar Virtual Pet */}
-      {kuramaVitals && (
-        <KuramaMascot
-          settings={state.mascot}
-          vitals={kuramaVitals}
-          isModalOpen={loggerOpen}
-          externalHabitatOpen={kuramaHabitatOpen}
-          onCloseExternalHabitat={() => setKuramaHabitatOpen(false)}
-          eventSignal={kuramaEvent}
-          onUpdateSettings={handleUpdateMascot}
-        />
-      )}
 
       {/* Minimal OLED Toast */}
       {toast && (
