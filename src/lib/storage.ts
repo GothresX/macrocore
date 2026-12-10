@@ -21,12 +21,13 @@ const STORAGE_KEY = 'macrocore_state_v2';
 const IDB_NAME = 'macrocore_state_db';
 const IDB_STORE = 'state';
 
-export const APP_VERSION = 'v1.4.0';
+export const APP_VERSION = 'v1.5.0';
 
 export const DEFAULT_MASCOT_SETTINGS: MascotSettings = {
   enabled: true,
   name: 'Kurama',
   haptics: true,
+  soundEnabled: true,
   sleeping: false,
   xp: 45,
   petsCount: 0,

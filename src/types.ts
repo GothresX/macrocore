@@ -166,6 +166,7 @@ export interface MascotSettings {
   enabled: boolean;
   name: string;
   haptics: boolean;
+  soundEnabled: boolean;
   sleeping: boolean;
   xp: number;
   petsCount: number;

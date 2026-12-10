@@ -400,3 +400,221 @@ input[type='number'] {
 .kurama-fx-chakra {
   animation: kurama-chakra-pulse 0.8s ease-out forwards;
 }
+
+/* ==================== LIVE2D CONCEPT C PART ARTICULATIONS ==================== */
+@keyframes kurama-tail-left {
+  0%,
+  100% {
+    transform: rotate(-5.5deg);
+  }
+  50% {
+    transform: rotate(4.5deg);
+  }
+}
+
+@keyframes kurama-tail-right {
+  0%,
+  100% {
+    transform: rotate(5.5deg);
+  }
+  50% {
+    transform: rotate(-4.5deg);
+  }
+}
+
+@keyframes kurama-tail-top {
+  0%,
+  100% {
+    transform: rotate(-5deg) scaleY(1);
+  }
+  50% {
+    transform: rotate(5deg) scaleY(1.04);
+  }
+}
+
+@keyframes kurama-tail-fast-l {
+  0%,
+  100% {
+    transform: rotate(-12deg) scale(1.03);
+  }
+  50% {
+    transform: rotate(7deg) scale(1);
+  }
+}
+
+@keyframes kurama-tail-fast-r {
+  0%,
+  100% {
+    transform: rotate(12deg) scale(1.03);
+  }
+  50% {
+    transform: rotate(-7deg) scale(1);
+  }
+}
+
+@keyframes kurama-ear-l {
+  0%,
+  84%,
+  100% {
+    transform: rotate(0deg);
+  }
+  89% {
+    transform: rotate(-10deg);
+  }
+  94% {
+    transform: rotate(3deg);
+  }
+}
+
+@keyframes kurama-ear-r {
+  0%,
+  72%,
+  100% {
+    transform: rotate(0deg);
+  }
+  77% {
+    transform: rotate(10deg);
+  }
+  82% {
+    transform: rotate(-3deg);
+  }
+}
+
+@keyframes kurama-head-idle {
+  0%,
+  100% {
+    transform: translateY(0px) rotate(-2.2deg);
+  }
+  50% {
+    transform: translateY(-2px) rotate(2.2deg);
+  }
+}
+
+@keyframes kurama-head-pet {
+  0%,
+  100% {
+    transform: translateY(0px) rotate(-8deg);
+  }
+  50% {
+    transform: translateY(-3px) rotate(8deg);
+  }
+}
+
+@keyframes kurama-head-munch {
+  0%,
+  100% {
+    transform: translateY(0px) rotate(-2deg);
+  }
+  50% {
+    transform: translateY(3px) rotate(2deg);
+  }
+}
+
+@keyframes kurama-blink {
+  0%,
+  91%,
+  97%,
+  100% {
+    transform: scaleY(0);
+  }
+  94% {
+    transform: scaleY(1);
+  }
+}
+
+@keyframes kurama-shades-drop {
+  0% {
+    transform: translateY(-28px) scale(0.95);
+    opacity: 0;
+  }
+  65% {
+    transform: translateY(2px) scale(1.02);
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(0px) scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes kurama-sleep-bubble {
+  0%,
+  100% {
+    transform: scale(0.55);
+    opacity: 0.65;
+  }
+  50% {
+    transform: scale(1.15);
+    opacity: 0.92;
+  }
+}
+
+@keyframes kurama-drumstick {
+  0%,
+  100% {
+    transform: translateY(0px) rotate(-8deg);
+  }
+  50% {
+    transform: translateY(-5px) rotate(6deg);
+  }
+}
+
+.k-tail-l {
+  transform-origin: 40% 66%;
+  animation: kurama-tail-left 3.1s ease-in-out infinite;
+}
+.k-tail-r {
+  transform-origin: 60% 66%;
+  animation: kurama-tail-right 3.1s ease-in-out infinite;
+}
+.k-tail-t {
+  transform-origin: 50% 26%;
+  animation: kurama-tail-top 2.7s ease-in-out infinite;
+}
+.k-tail-l-fast {
+  transform-origin: 40% 66%;
+  animation: kurama-tail-fast-l 0.48s ease-in-out infinite;
+}
+.k-tail-r-fast {
+  transform-origin: 60% 66%;
+  animation: kurama-tail-fast-r 0.48s ease-in-out infinite;
+}
+.k-tail-t-fast {
+  transform-origin: 50% 26%;
+  animation: kurama-tail-top 0.52s ease-in-out infinite;
+}
+.k-ear-l {
+  transform-origin: 35% 32%;
+  animation: kurama-ear-l 4.8s ease-in-out infinite;
+}
+.k-ear-r {
+  transform-origin: 65% 32%;
+  animation: kurama-ear-r 5.4s ease-in-out infinite;
+}
+.k-head-idle {
+  transform-origin: 50% 60%;
+  animation: kurama-head-idle 3.6s ease-in-out infinite;
+}
+.k-head-pet {
+  transform-origin: 50% 60%;
+  animation: kurama-head-pet 0.56s ease-in-out infinite;
+}
+.k-head-munch {
+  transform-origin: 50% 60%;
+  animation: kurama-head-munch 0.36s ease-in-out infinite;
+}
+.k-blink-lid {
+  transform-origin: 50% 42%;
+  animation: kurama-blink 3.8s ease-in-out infinite;
+}
+.k-shades-drop {
+  animation: kurama-shades-drop 0.42s cubic-bezier(0.2, 0.9, 0.3, 1.15) forwards;
+}
+.k-sleep-bubble {
+  transform-origin: 54% 55%;
+  animation: kurama-sleep-bubble 2.8s ease-in-out infinite;
+}
+.k-drumstick {
+  transform-origin: 52% 68%;
+  animation: kurama-drumstick 0.38s ease-in-out infinite;
+}

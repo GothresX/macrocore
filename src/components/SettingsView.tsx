@@ -32,6 +32,7 @@ import { GEMINI_MODELS, sanitizeApiKey, testGeminiConnection } from '../lib/gemi
 import { THEME_PRESETS } from '../lib/themes';
 import { APP_VERSION, exportBackupJson, exportHistoryCsv } from '../lib/storage';
 import { toDateKey } from '../lib/metabolism';
+import { playKuramaSound, unlockKuramaAudio } from '../lib/kuramaAudio';
 
 interface SettingsViewProps {
   state: AppState;
@@ -259,7 +260,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-xl bg-black border border-zinc-800 p-0.5 overflow-hidden shrink-0">
               <img
-                src="./kurama/idle.png"
+                src="./kurama-c/full.png"
                 alt={state.mascot.name}
                 className="w-full h-full object-contain"
               />
@@ -291,7 +292,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </button>
         </div>
 
-        <div className="grid grid-cols-2 gap-2">
+        <div className="space-y-2">
           <div>
             <label className="text-[10px] text-zinc-500 block mb-1">Nombre</label>
             <input
@@ -304,7 +305,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               className="w-full bg-black border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-zinc-100 focus:outline-none focus:border-[var(--accent)]"
             />
           </div>
-          <div className="flex flex-col justify-end">
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                unlockKuramaAudio();
+                const nextOn = state.mascot.soundEnabled === false;
+                onUpdateMascot((m) => ({ ...m, soundEnabled: nextOn }));
+                if (nextOn) playKuramaSound('pet', true);
+              }}
+              className="w-full py-1.5 px-2.5 rounded-lg bg-black border border-zinc-800 text-xs text-zinc-300 flex items-center justify-between"
+            >
+              <span>Sonidos</span>
+              <span
+                className="font-mono text-[10px]"
+                style={{ color: state.mascot.soundEnabled !== false ? 'var(--accent)' : '#71717A' }}
+              >
+                {state.mascot.soundEnabled !== false ? 'ON' : 'OFF'}
+              </span>
+            </button>
             <button
               type="button"
               onClick={() => onUpdateMascot((m) => ({ ...m, haptics: !m.haptics }))}
