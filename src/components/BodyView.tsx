@@ -4,6 +4,7 @@ import {
   Check,
   Columns2,
   ImagePlus,
+  Info,
   Loader2,
   Plus,
   Ruler,
@@ -21,6 +22,7 @@ import {
 } from '../types';
 import { calculateBodyComposition, computeWeightTrendSeries, toDateKey } from '../lib/metabolism';
 import { compressProgressPhoto } from '../lib/photoDb';
+import { MEASUREMENT_GUIDES, MeasurementGuideKey } from '../lib/measurementGuides';
 
 interface BodyViewProps {
   profile: UserProfile;
@@ -78,6 +80,7 @@ export const BodyView: React.FC<BodyViewProps> = ({
   const baselineTape = sortedTapes[sortedTapes.length - 1];
 
   const [showTapeForm, setShowTapeForm] = useState(false);
+  const [activeGuide, setActiveGuide] = useState<MeasurementGuideKey>('waistCm');
   const [tDate, setTDate] = useState(today);
   const [tWaist, setTWaist] = useState(String(latestTape?.waistCm ?? 101));
   const [tNeck, setTNeck] = useState(String(latestTape?.neckCm ?? 43));
@@ -317,6 +320,23 @@ export const BodyView: React.FC<BodyViewProps> = ({
                 onSubmit={handleSaveTape}
                 className="bg-black border border-zinc-800 rounded-xl p-3.5 space-y-3"
               >
+                {/* Compact Dynamic Scientific Measurement Guide */}
+                <div
+                  className="rounded-lg border px-2.5 py-2 flex items-start gap-2"
+                  style={{
+                    backgroundColor: 'var(--accent-soft)',
+                    borderColor: 'var(--accent-border)',
+                  }}
+                >
+                  <Info className="w-3.5 h-3.5 shrink-0 mt-0.5" style={{ color: 'var(--accent)' }} />
+                  <div className="text-[11px] leading-snug text-zinc-200">
+                    <strong style={{ color: 'var(--accent)' }}>
+                      {MEASUREMENT_GUIDES[activeGuide].title}:
+                    </strong>{' '}
+                    {MEASUREMENT_GUIDES[activeGuide].guide}
+                  </div>
+                </div>
+
                 <div className="grid grid-cols-2 gap-2">
                   <div>
                     <label className="text-[10px] text-zinc-500">Fecha</label>
@@ -328,36 +348,80 @@ export const BodyView: React.FC<BodyViewProps> = ({
                     />
                   </div>
                   <div>
-                    <label className="text-[10px] text-zinc-500">Peso corporal (kg)</label>
+                    <div className="flex items-center justify-between">
+                      <label
+                        className="text-[10px]"
+                        style={{ color: activeGuide === 'weight' ? 'var(--accent)' : '#A1A1AA' }}
+                      >
+                        Peso corporal (kg)
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => setActiveGuide('weight')}
+                        className="text-zinc-500 hover:text-zinc-200"
+                        aria-label="Cómo pesarse"
+                      >
+                        <Info className="w-3 h-3" />
+                      </button>
+                    </div>
                     <input
                       type="number"
                       step="0.1"
                       value={tWeight}
+                      onFocus={() => setActiveGuide('weight')}
                       onChange={(e) => setTWeight(e.target.value)}
-                      className="w-full bg-[#09090B] border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs font-mono"
+                      className="w-full bg-[#09090B] border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs font-mono focus:outline-none focus:border-[var(--accent)]"
                     />
+                    <div className="text-[9.5px] text-zinc-500 mt-0.5 truncate">
+                      {MEASUREMENT_GUIDES.weight.microCue}
+                    </div>
                   </div>
                 </div>
-                <div className="grid grid-cols-3 gap-2">
-                  {[
-                    { lbl: 'Cintura (cm)', val: tWaist, set: setTWaist },
-                    { lbl: 'Cuello (cm)', val: tNeck, set: setTNeck },
-                    { lbl: 'Pecho (cm)', val: tChest, set: setTChest },
-                    { lbl: 'Brazo (cm)', val: tArm, set: setTArm },
-                    { lbl: 'Muslo (cm)', val: tThigh, set: setTThigh },
-                    { lbl: 'Cadera (cm)', val: tHip, set: setTHip },
-                  ].map((f) => (
-                    <div key={f.lbl}>
-                      <label className="text-[10px] text-zinc-500">{f.lbl}</label>
-                      <input
-                        type="number"
-                        step="0.5"
-                        value={f.val}
-                        onChange={(e) => f.set(e.target.value)}
-                        className="w-full bg-[#09090B] border border-zinc-800 rounded-lg px-2 py-1.5 text-xs font-mono"
-                      />
-                    </div>
-                  ))}
+
+                <div className="grid grid-cols-2 gap-2">
+                  {(
+                    [
+                      { key: 'waistCm', lbl: 'Cintura (cm)', val: tWaist, set: setTWaist },
+                      { key: 'neckCm', lbl: 'Cuello (cm)', val: tNeck, set: setTNeck },
+                      { key: 'chestCm', lbl: 'Pecho (cm)', val: tChest, set: setTChest },
+                      { key: 'armCm', lbl: 'Brazo (cm)', val: tArm, set: setTArm },
+                      { key: 'thighCm', lbl: 'Muslo (cm)', val: tThigh, set: setTThigh },
+                      { key: 'hipCm', lbl: 'Cadera (cm)', val: tHip, set: setTHip },
+                    ] as const
+                  ).map((f) => {
+                    const isFocused = activeGuide === f.key;
+                    return (
+                      <div key={f.key}>
+                        <div className="flex items-center justify-between">
+                          <label
+                            className="text-[10px]"
+                            style={{ color: isFocused ? 'var(--accent)' : '#A1A1AA' }}
+                          >
+                            {f.lbl}
+                          </label>
+                          <button
+                            type="button"
+                            onClick={() => setActiveGuide(f.key)}
+                            className="text-zinc-500 hover:text-zinc-200"
+                            aria-label={`Cómo medir ${f.lbl}`}
+                          >
+                            <Info className="w-3 h-3" />
+                          </button>
+                        </div>
+                        <input
+                          type="number"
+                          step="0.5"
+                          value={f.val}
+                          onFocus={() => setActiveGuide(f.key)}
+                          onChange={(e) => f.set(e.target.value)}
+                          className="w-full bg-[#09090B] border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs font-mono focus:outline-none focus:border-[var(--accent)]"
+                        />
+                        <div className="text-[9.5px] text-zinc-500 mt-0.5 truncate">
+                          {MEASUREMENT_GUIDES[f.key].microCue}
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
                 <button
                   type="submit"
@@ -384,10 +448,15 @@ export const BodyView: React.FC<BodyViewProps> = ({
                 return (
                   <div
                     key={field.key}
-                    className="bg-black border border-zinc-900 rounded-xl px-3 py-2.5 flex items-center justify-between"
+                    className="bg-black border border-zinc-900 rounded-xl px-3 py-2.5 flex items-center justify-between gap-2"
                   >
-                    <span className="text-xs text-zinc-400">{field.label}</span>
-                    <div className="text-right">
+                    <div className="min-w-0">
+                      <span className="text-xs text-zinc-300 block">{field.label}</span>
+                      <span className="text-[9.5px] text-zinc-500 block truncate">
+                        {MEASUREMENT_GUIDES[field.key].microCue}
+                      </span>
+                    </div>
+                    <div className="text-right shrink-0">
                       <span className="text-sm font-mono font-semibold tabular-nums text-zinc-100">
                         {cur !== undefined ? `${cur} cm` : '—'}
                       </span>
@@ -494,6 +563,11 @@ export const BodyView: React.FC<BodyViewProps> = ({
                   Comparar
                 </button>
               )}
+            </div>
+
+            <div className="bg-black border border-zinc-900 rounded-xl px-3 py-2 flex items-start gap-2 text-[11px] text-zinc-400">
+              <Info className="w-3.5 h-3.5 shrink-0 mt-0.5" style={{ color: 'var(--accent)' }} />
+              <span>{MEASUREMENT_GUIDES.photos.guide}</span>
             </div>
 
             <div className="grid grid-cols-3 gap-1.5">

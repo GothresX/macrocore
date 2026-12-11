@@ -428,7 +428,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
             <Scale className="w-4 h-4 text-zinc-400 shrink-0" />
             <div>
               <div className="text-xs font-medium text-zinc-200">Pesaje pendiente</div>
-              <div className="text-[10px] text-zinc-500">Alimenta tendencia EMA y % grasa</div>
+              <div className="text-[10px] text-zinc-500">En ayunas, tras ir al baño · misma báscula</div>
             </div>
           </div>
           <form onSubmit={handleSaveWeight} className="flex items-center gap-1.5">
